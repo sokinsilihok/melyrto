@@ -1,0 +1,14 @@
+<!DOCTYPE html>
+<html lang="el"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="robots" content="noindex,nofollow"><meta name="referrer" content="no-referrer"><title>Σύνδεση τράπεζας</title>
+<style>body{font:16px/1.5 system-ui,sans-serif;max-width:520px;margin:40px auto;padding:0 16px}code{display:block;word-break:break-all;background:#8882;padding:12px;border-radius:8px}button{font:inherit;padding:10px 16px;margin-top:12px}</style></head>
+<body><h1>Σύνδεση τράπεζας</h1><p id="msg"></p><code id="code" hidden></code><button id="copy" hidden>Αντιγραφή</button>
+<script>
+const q=new URLSearchParams(location.search),code=q.get('code'),err=q.get('error_description')||q.get('error');
+const $=id=>document.getElementById(id);
+if(code){
+  $('msg').textContent='Η τράπεζα έδωσε την έγκριση. Αντίγραψε τον κωδικό και βάλ\u2019 τον στο Apps Script. Μην τον στείλεις σε κανέναν.';
+  $('code').textContent=code;$('code').hidden=$('copy').hidden=false;
+  $('copy').onclick=async()=>{await navigator.clipboard.writeText(code);$('copy').textContent='Αντιγράφηκε'};
+}else $('msg').textContent=err?'Δεν ολοκληρώθηκε: '+err:'Εδώ επιστρέφεις μετά την έγκριση στην τράπεζα.';
+</script></body></html>
