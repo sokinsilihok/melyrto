@@ -25,7 +25,7 @@ button{cursor:pointer}button.pri{background:var(--acc);border-color:var(--acc);c
 .done{width:36px;height:36px;border-radius:50%;padding:0;flex:none;color:var(--acc)}
 label{display:block;font-size:13px;color:var(--mut);margin:10px 0 4px}
 nav{position:fixed;left:0;right:0;bottom:0;display:flex;gap:8px;padding:8px 12px calc(8px + env(safe-area-inset-bottom));background:var(--card);border-top:1px solid var(--line)}
-nav button{flex:1}nav button.on{border-color:var(--acc);color:var(--acc);font-weight:600}
+nav button{flex:1;font-size:14px;padding:10px 4px}nav button.on{border-color:var(--acc);color:var(--acc);font-weight:600}
 .actions{display:flex;gap:8px;margin-top:16px;flex-wrap:wrap}.actions button{flex:1}
 dialog{border:1px solid var(--line);border-radius:14px;background:var(--bg);color:var(--ink);width:min(94vw,480px);padding:16px}
 dialog::backdrop{background:#0008}
@@ -38,6 +38,8 @@ dialog::backdrop{background:#0008}
 .dots{display:flex;justify-content:center;gap:2px;flex-wrap:wrap;min-height:9px}
 .dot{width:8px;height:8px;border-radius:50%;display:inline-block}
 .actions+.top{margin-top:12px}
+.bar{height:6px;border-radius:3px;background:var(--acc);margin-top:4px}
+.total{font-size:30px;font-weight:700}
 .legend{display:flex;gap:12px;flex-wrap:wrap;margin-top:8px}
 </style>
 </head>
@@ -46,7 +48,7 @@ dialog::backdrop{background:#0008}
 <dialog id="dlg"></dialog>
 <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
 <script>
-const VERSION='V0.2.0';
+const VERSION='V0.3.0';
 const sb=supabase.createClient('https://prrvffhhnsyhaqjyxvim.supabase.co','sb_publishable_h3HmL-8o6FQHiv-RwHcbUA_Zlxqkl65');
 const app=document.getElementById('app'),dlg=document.getElementById('dlg');
 const DAYS=['Δευτέρα','Τρίτη','Τετάρτη','Πέμπτη','Παρασκευή','Σάββατο','Κυριακή'];
@@ -55,6 +57,7 @@ const CATS=['Λογαριασμός','Όχημα','Σπίτι','Ψώνια','Ά�
 const REPEAT={0:'Όχι',1:'Κάθε μήνα',2:'Κάθε 2 μήνες',3:'Κάθε 3 μήνες',6:'Κάθε 6 μήνες',12:'Κάθε χρόνο'};
 let me=null,members=[],items=[],schedule=[],tab='home';
 let month=null,picked=null;
+let expenses=null,exMonth=null;
 
 // όλα τα κείμενα μπαίνουν ως text, ποτέ ως HTML
 function h(tag,attrs,...kids){
@@ -167,8 +170,50 @@ function calendarView(){
     card([...items.filter(i=>i.due_date===picked&&!i.done_at).map(itemRow),
       ...schedule.filter(s=>s.on_date===picked||s.weekday===wd(d)).map(s=>schedRow(s,true))],'Τίποτα αυτή τη μέρα.')];
 }
+const eur=n=>n.toLocaleString('el-GR',{style:'currency',currency:'EUR'});
+async function loadExpenses(){
+  const all=[];
+  for(let from=0;;from+=1000){   // το API δίνει έως 1000 γραμμές τη φορά
+    const{data,error}=await sb.from('expenses').select('*').order('id').range(from,from+999);
+    if(error){alert('Δεν φορτώθηκαν τα έξοδα: '+error.message);return}
+    all.push(...data);if(data.length<1000)break;
+  }
+  expenses=all;render();
+}
+function expensesView(){
+  if(!expenses){loadExpenses();return[h('p',{class:'sub'},'Φόρτωση…')]}
+  if(!expenses.length)return[card([],'Δεν έχει γίνει ακόμη συγχρονισμός από το Sheet.')];
+  const key=e=>e.year*12+e.month-1;
+  const now=new Date(),current=now.getFullYear()*12+now.getMonth();
+  if(exMonth===null)exMonth=Math.min(current,Math.max(...expenses.map(key)));
+  const y=Math.floor(exMonth/12),m=exMonth%12;
+  const sum=list=>list.reduce((t,e)=>t+Number(e.amount),0);
+  const list=expenses.filter(e=>key(e)===exMonth).sort((a,b)=>(b.paid_on||'').localeCompare(a.paid_on||'')||b.id-a.id);
+  const total=sum(list),prev=sum(expenses.filter(e=>key(e)===exMonth-1));
+  const groups={};
+  for(const e of list)groups[e.grp||'Λοιπά']=(groups[e.grp||'Λοιπά']||0)+Number(e.amount);
+  const sorted=Object.entries(groups).sort((a,b)=>b[1]-a[1]);
+  const max=Math.max(1,...sorted.map(g=>g[1]));
+  const move=n=>{exMonth+=n;render()};
+  return[
+    h('div',{class:'top'},h('button',{'aria-label':'Προηγούμενος μήνας',onclick:()=>move(-1)},'‹'),
+      h('strong',{},new Date(y,m,1).toLocaleDateString('el-GR',{month:'long',year:'numeric'})),
+      h('button',{'aria-label':'Επόμενος μήνας',onclick:()=>move(1)},'›')),
+    h('div',{class:'total'},eur(total)),
+    h('div',{class:'sub'},`Προηγούμενος μήνας: ${eur(prev)} · Σύνολο ${y}: ${eur(sum(expenses.filter(e=>e.year===y)))}`),
+    h('h2',{},'Ανά ομάδα'),card(sorted.map(([g,v])=>{
+      const bar=h('div',{class:'bar'});bar.style.width=Math.max(0,v/max*100)+'%';
+      return h('div',{class:'row'},h('div',{class:'grow'},g,bar),h('div',{},eur(v)));
+    }),'Καμία κίνηση.'),
+    h('h2',{},'Κινήσεις'),card(list.map(e=>h('div',{class:'row'},
+      h('div',{class:'grow'},h('div',{},e.description||e.category),
+        h('div',{class:'sub'},[e.paid_on&&short(e.paid_on),e.category].filter(Boolean).join(' · '))),
+      h('div',{},eur(Number(e.amount))))),'Καμία κίνηση.')];
+}
 function navBar(){
-  return h('nav',{},[['home','Σπίτι'],['cal','Ημερολόγιο'],['mine','Ο χώρος μου']].map(([k,t])=>h('button',{class:tab===k?'on':'',onclick:()=>{tab=k;render()}},t)));
+  const tabs=[['home','Σπίτι'],['cal','Ημερολόγιο'],['mine','Ο χώρος μου']];
+  if(isAdmin())tabs.push(['money','Έξοδα']);
+  return h('nav',{},tabs.map(([k,t])=>h('button',{class:tab===k?'on':'',onclick:()=>{tab=k;if(k==='money')expenses=null;render()}},t)));
 }
 function header(title){
   return[h('div',{class:'top'},h('h1',{},title),h('button',{onclick:account},me.name)),
@@ -176,6 +221,8 @@ function header(title){
 }
 
 function render(){
+  if(tab==='money'&&isAdmin()){
+    app.replaceChildren(...[h('div',{class:'top'},h('h1',{},'Έξοδα'),h('button',{onclick:account},me.name)),expensesView(),navBar()].flat());return}
   if(tab==='cal'){app.replaceChildren(...[header('Ημερολόγιο'),calendarView(),navBar()].flat());return}
   const mine=tab==='mine';
   const open=items.filter(i=>!i.done_at&&(!mine||i.owner_id===me.id));
