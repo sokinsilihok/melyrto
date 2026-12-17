@@ -50,7 +50,7 @@ dialog::backdrop{background:#0008}
 <dialog id="dlg"></dialog>
 <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
 <script>
-const VERSION='V0.8.0';
+const VERSION='V0.8.1';
 const sb=supabase.createClient('https://prrvffhhnsyhaqjyxvim.supabase.co','sb_publishable_h3HmL-8o6FQHiv-RwHcbUA_Zlxqkl65');
 const app=document.getElementById('app'),dlg=document.getElementById('dlg');
 const DAYS=['Δευτέρα','Τρίτη','Τετάρτη','Πέμπτη','Παρασκευή','Σάββατο','Κυριακή'];
@@ -404,17 +404,19 @@ function monthForm(){
     const err=bad?`Άγνωστος κωδικός: ${bad}`:toks.length!==n?`Έγραψες ${toks.length} κωδικούς, ο μήνας έχει ${n} μέρες.`:'';
     return{y,m,n,toks,err};
   };
+  // οι βάρδιες, τα ρεπό και οι άδειες που έχουν περαστεί από αυτή τη φόρμα για το άτομο και τον μήνα που φαίνονται
+  const oldIds=()=>schedule.filter(s=>s.on_date&&s.on_date.slice(0,7)===mon.value&&s.participants.length===1&&s.participants[0]===who.value
+    &&['work','off','leave'].includes(s.kind)&&(s.title.startsWith(MARK)||s.title===KINDS.off||s.title===KINDS.leave)).map(s=>s.id);
   const show=()=>{
     const p=parse(),c=t=>p.toks.filter(t).length;
     preview.textContent=p.err||`${c(t=>t in SHIFTS)} βάρδιες · ${c(t=>t==='R')} ρεπό · ${c(t=>t==='A')} άδεια`;
     preview.className=p.err&&codes.value.trim()?'sub bad':'sub';
   };
-  codes.oninput=mon.onchange=show;
+  codes.oninput=mon.onchange=who.onchange=show;
   form('Βάρδιες μήνα',[['Για ποιον',who],['Μήνας',mon],['Κωδικοί, ένας για κάθε μέρα',codes],['',preview]],async()=>{
     const p=parse();if(p.err){alert(p.err);return false}
     const person=who.value,mm=String(p.m).padStart(2,'0'),date=i=>`${p.y}-${mm}-${String(i+1).padStart(2,'0')}`;
-    const old=schedule.filter(s=>s.on_date&&s.on_date.slice(0,7)===mon.value&&s.participants.length===1&&s.participants[0]===person
-      &&['work','off','leave'].includes(s.kind)&&(s.title.startsWith(MARK)||s.title===KINDS.off||s.title===KINDS.leave)).map(s=>s.id);
+    const old=oldIds();
     const base={member_id:person,weekday:null,until_date:null,start_time:null,end_time:null,participants:[person],shared:true,viewers:[]};
     const rows=[];
     p.toks.forEach((t,i)=>{
@@ -430,6 +432,14 @@ function monthForm(){
     if(!rows.length){await load();return true}
     return save(sb.from('schedule').insert(rows));
   });
+  dlg.querySelector('.actions').append(h('button',{type:'button',class:'bad',onclick:async()=>{
+    const ids=oldIds(),label=`${who.selectedOptions[0].text}, ${new Date(mon.value+'-01').toLocaleDateString('el-GR',{month:'long',year:'numeric'})}`;
+    if(!ids.length){alert('Δεν βρέθηκαν βάρδιες για '+label+'.');return}
+    if(!confirm(`Να διαγραφούν ${ids.length} εγγραφές (βάρδιες, ρεπό, άδειες) για ${label};`))return;
+    const r=await sb.from('schedule').delete().in('id',ids).select();
+    if(r.error){alert('Δεν διαγράφηκαν: '+r.error.message);return}
+    dlg.close();await load();
+  }},'Διαγραφή μήνα'));
   dlg.querySelector('form').append(h('p',{class:'sub'},'Ρ = ρεπό, Α = άδεια, - = τίποτα. Αν ξαναγράψεις τον ίδιο μήνα, αντικαθιστά τον προηγούμενο.'));
 }
 
