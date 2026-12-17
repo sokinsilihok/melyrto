@@ -48,7 +48,7 @@ dialog::backdrop{background:#0008}
 <dialog id="dlg"></dialog>
 <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
 <script>
-const VERSION='V0.3.0';
+const VERSION='V0.4.0';
 const sb=supabase.createClient('https://prrvffhhnsyhaqjyxvim.supabase.co','sb_publishable_h3HmL-8o6FQHiv-RwHcbUA_Zlxqkl65');
 const app=document.getElementById('app'),dlg=document.getElementById('dlg');
 const DAYS=['Δευτέρα','Τρίτη','Τετάρτη','Πέμπτη','Παρασκευή','Σάββατο','Κυριακή'];
@@ -57,7 +57,9 @@ const CATS=['Λογαριασμός','Όχημα','Σπίτι','Ψώνια','Ά�
 const REPEAT={0:'Όχι',1:'Κάθε μήνα',2:'Κάθε 2 μήνες',3:'Κάθε 3 μήνες',6:'Κάθε 6 μήνες',12:'Κάθε χρόνο'};
 let me=null,members=[],items=[],schedule=[],tab='home';
 let month=null,picked=null;
-let expenses=null,exMonth=null;
+let expenses=null,exMonth=null,cash=[];
+// ίδιες κατηγορίες με τη φόρμα του Sheet
+const EXPENSE_CATS=['Σούπερ μάρκετ','Φαγητό έξω','Καύσιμα','Μετακινήσεις','Υγεία','Ρούχα','Διασκέδαση','Δώρα','Σπίτι / συντήρηση','Χαρτζηλίκι','Φροντιστήριο','Ενόργανη','Ανάληψη μετρητών','Διάφορα / ψιλικά','Υπηρεσίες','Φίλοι','Ταξίδια','Οχήματα','Ενοίκιο','Κοινόχρηστα','Ρεύμα','Νερό','Κινητή τηλεφωνία','Σταθερή τηλεφωνία','ΕΦΚΑ / ΚΕΑΟ','Φόροι (ΕΝΦΙΑ, εφορία)','Ασφάλειες','Πιστωτική κάρτα','Λοιπά'];
 
 // όλα τα κείμενα μπαίνουν ως text, ποτέ ως HTML
 function h(tag,attrs,...kids){
@@ -83,13 +85,14 @@ async function start(){
 }
 async function load(uid){
   uid=uid||me.id;
-  const[m,i,s]=await Promise.all([
+  const[m,i,s,c]=await Promise.all([
     sb.from('members').select('*').order('name'),
     sb.from('items').select('*').order('due_date'),
-    sb.from('schedule').select('*').order('start_time')]);
+    sb.from('schedule').select('*').order('start_time'),
+    sb.from('cash_entries').select('*').order('created_at',{ascending:false}).range(0,99)]);
   const err=m.error||i.error||s.error;
   if(err)return fail('Δεν φορτώθηκαν τα δεδομένα: '+err.message);
-  members=m.data;items=i.data;schedule=s.data;
+  members=m.data;items=i.data;schedule=s.data;cash=c.data||[];
   me=members.find(x=>x.id===uid);
   if(!me)return fail('Ο λογαριασμός δεν έχει προστεθεί στα μέλη.');
   render();
@@ -217,7 +220,7 @@ function navBar(){
 }
 function header(title){
   return[h('div',{class:'top'},h('h1',{},title),h('button',{onclick:account},me.name)),
-    h('div',{class:'actions'},h('button',{class:'pri',onclick:()=>itemForm()},'+ Υποχρέωση'),h('button',{onclick:()=>schedForm()},'+ Πρόγραμμα'))];
+    h('div',{class:'actions'},h('button',{class:'pri',onclick:()=>itemForm()},'+ Υποχρέωση'),h('button',{onclick:()=>schedForm()},'+ Πρόγραμμα'),h('button',{onclick:cashForm},'+ Έξοδο'))];
 }
 
 function render(){
@@ -232,6 +235,7 @@ function render(){
     ...header(mine?'Ο χώρος μου':'Σπίτι'),
     h('h2',{},mine?'Οι υποχρεώσεις μου':'Προθεσμίες'),card(open.map(itemRow),'Καμία εκκρεμότητα.'),
     h('h2',{},mine?'Το πρόγραμμά μου':'Η εβδομάδα όλων'),...[week(sched,!mine)].flat(),
+    ...(mine?[h('h2',{},'Τα έξοδα που έγραψα'),card(cash.filter(c=>c.created_by===me.id).slice(0,15).map(cashRow),'Κανένα ακόμη.')]:[]),
     ...(done.length?[h('details',{},h('summary',{class:'sub'},'Ολοκληρωμένα'),card(done.map(itemRow),''))]:[]),
     navBar());
 }
@@ -306,6 +310,27 @@ function schedForm(s){
     },
     s&&(()=>save(sb.from('schedule').delete().eq('id',s.id))));
   sync();
+}
+
+function cashForm(){
+  const amount=h('input',{inputmode:'decimal',required:true,placeholder:'π.χ. 12,50'});
+  const cat=select([['','Διάλεξε…'],...EXPENSE_CATS.map(c=>[c,c])],'');cat.required=true;
+  const note=h('input',{maxlength:80});
+  const date=h('input',{type:'date',required:true,value:iso(new Date())});
+  form('Νέο έξοδο',[['Ποσό €',amount],['Κατηγορία',cat],['Περιγραφή (προαιρετικό)',note],['Ημερομηνία',date]],()=>{
+    const value=Math.round(Number(amount.value.trim().replace(',','.'))*100)/100;
+    if(!(value>0)){alert('Γράψε σωστό ποσό.');return false}
+    return save(sb.from('cash_entries').insert({amount:value,category:cat.value,description:note.value.trim()||null,paid_on:date.value}));
+  });
+  dlg.querySelector('form').append(h('p',{class:'sub'},'Μόνο για όσα δεν φαίνονται στην τράπεζα (π.χ. μετρητά).'));
+}
+function cashRow(c){
+  return h('div',{class:'row'},h('div',{class:'grow'},h('div',{},c.description||c.category),
+      h('div',{class:'sub'},[short(c.paid_on),c.category,c.synced_at?'στο Sheet ✓':'σε αναμονή'].join(' · '))),
+    h('div',{},eur(Number(c.amount))),
+    !c.synced_at&&h('button',{class:'done','aria-label':'Διαγραφή εξόδου',onclick:async()=>{
+      if(confirm('Να διαγραφεί;'))await save(sb.from('cash_entries').delete().eq('id',c.id));
+    }},'✕'));
 }
 
 function account(){
