@@ -31,6 +31,14 @@ dialog{border:1px solid var(--line);border-radius:14px;background:var(--bg);colo
 dialog::backdrop{background:#0008}
 .top{display:flex;justify-content:space-between;align-items:center}
 .msg{color:var(--bad);min-height:1.4em}
+.check{display:flex;gap:10px;align-items:center;font-size:16px;color:var(--ink);margin:6px 0}
+.check input{width:20px;height:20px;flex:none}
+.cal{display:grid;grid-template-columns:repeat(7,minmax(0,1fr));gap:4px;text-align:center}
+.cal button{padding:6px 0;min-height:52px}.cal button.sel{border:2px solid var(--acc)}.cal button.today{font-weight:700;color:var(--acc)}
+.dots{display:flex;justify-content:center;gap:2px;flex-wrap:wrap;min-height:9px}
+.dot{width:8px;height:8px;border-radius:50%;display:inline-block}
+.actions+.top{margin-top:12px}
+.legend{display:flex;gap:12px;flex-wrap:wrap;margin-top:8px}
 </style>
 </head>
 <body>
@@ -38,7 +46,7 @@ dialog::backdrop{background:#0008}
 <dialog id="dlg"></dialog>
 <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
 <script>
-const VERSION='V0.1.0';
+const VERSION='V0.2.0';
 const sb=supabase.createClient('https://prrvffhhnsyhaqjyxvim.supabase.co','sb_publishable_h3HmL-8o6FQHiv-RwHcbUA_Zlxqkl65');
 const app=document.getElementById('app'),dlg=document.getElementById('dlg');
 const DAYS=['Δευτέρα','Τρίτη','Τετάρτη','Πέμπτη','Παρασκευή','Σάββατο','Κυριακή'];
@@ -46,6 +54,7 @@ const KINDS={work:'Εργασία',lesson:'Μάθημα',other:'Άλλο'};
 const CATS=['Λογαριασμός','Όχημα','Σπίτι','Ψώνια','Άλλο'];
 const REPEAT={0:'Όχι',1:'Κάθε μήνα',2:'Κάθε 2 μήνες',3:'Κάθε 3 μήνες',6:'Κάθε 6 μήνες',12:'Κάθε χρόνο'};
 let me=null,members=[],items=[],schedule=[],tab='home';
+let month=null,picked=null;
 
 // όλα τα κείμενα μπαίνουν ως text, ποτέ ως HTML
 function h(tag,attrs,...kids){
@@ -62,6 +71,7 @@ const wd=d=>(d.getDay()+6)%7+1;
 const short=s=>fromIso(s).toLocaleDateString('el-GR',{day:'numeric',month:'short',year:'numeric'});
 const nameOf=id=>members.find(m=>m.id===id)?.name||'';
 const isAdmin=()=>me.role==='admin';
+const dot=id=>{const e=h('span',{class:'dot'});e.style.background=members.find(m=>m.id===id)?.color||'#888888';return e};
 
 async function start(){
   const{data:{session}}=await sb.auth.getSession();
@@ -104,19 +114,19 @@ function loginView(){
 function itemRow(it){
   const days=Math.round((fromIso(it.due_date)-fromIso(iso(new Date())))/864e5);
   const when=it.done_at?'':days<0?`καθυστέρησε ${-days} ημ.`:days===0?'σήμερα':days===1?'αύριο':`σε ${days} ημ.`;
-  const info=[short(it.due_date),it.category,nameOf(it.owner_id),it.amount!=null&&Number(it.amount).toFixed(2)+' €',it.repeat_months&&'↻'].filter(Boolean).join(' · ');
+  const info=[short(it.due_date),it.category,nameOf(it.owner_id),it.amount!=null&&Number(it.amount).toFixed(2)+' €',it.repeat_months&&'↻',it.viewers&&'🔒'].filter(Boolean).join(' · ');
   return h('div',{class:'row',onclick:()=>itemForm(it)},
     h('button',{class:'done','aria-label':it.done_at?'Αναίρεση':'Έγινε',onclick:async e=>{
       e.stopPropagation();e.currentTarget.disabled=true;
       await save(sb.from('items').update({done_at:it.done_at?null:new Date().toISOString()}).eq('id',it.id));
     }},it.done_at?'✓':''),
-    h('div',{class:'grow'},h('div',{},it.title),h('div',{class:'sub'},info),
+    h('div',{class:'grow'},h('div',{},it.owner_id&&dot(it.owner_id),' ',it.title),h('div',{class:'sub'},info),
       when&&h('div',{class:'sub '+(days<0?'bad':days<=7?'warn':'')},when)));
 }
 function schedRow(s,withName){
   return h('div',{class:'row',onclick:()=>(s.member_id===me.id||isAdmin())&&schedForm(s)},
     h('div',{class:'sub'},s.start_time.slice(0,5)+'–'+s.end_time.slice(0,5)),
-    h('div',{class:'grow'},h('div',{},s.title),h('div',{class:'sub'},[withName&&nameOf(s.member_id),KINDS[s.kind]].filter(Boolean).join(' · '))));
+    h('div',{class:'grow'},h('div',{},dot(s.member_id),' ',s.title),h('div',{class:'sub'},[withName&&nameOf(s.member_id),KINDS[s.kind],s.viewers&&'🔒'].filter(Boolean).join(' · '))));
 }
 const card=(rows,empty)=>h('div',{class:'card'},rows.length?rows:h('div',{class:'row sub'},empty));
 
@@ -131,18 +141,52 @@ function week(list,withName){
   return out.length?out:card([],'Δεν υπάρχει πρόγραμμα για τις επόμενες 7 μέρες.');
 }
 
+function calendarView(){
+  const today=iso(new Date());
+  if(!month){const n=new Date();month=new Date(n.getFullYear(),n.getMonth(),1);picked=today}
+  const y=month.getFullYear(),m=month.getMonth();
+  const move=n=>{month=new Date(y,m+n,1);picked=iso(month);render()};
+  const cells=DAYS.map(d=>h('div',{class:'sub'},d.slice(0,2)));
+  for(let n=1;n<wd(month);n++)cells.push(h('div'));
+  for(let n=1;n<=new Date(y,m+1,0).getDate();n++){
+    const day=iso(new Date(y,m,n));
+    // τελείες: ανοιχτές υποχρεώσεις και πρόγραμμα συγκεκριμένης ημέρας (όχι το εβδομαδιαίο)
+    const who=[...new Set([...items.filter(i=>!i.done_at&&i.due_date===day).map(i=>i.owner_id||''),
+      ...schedule.filter(s=>s.on_date===day).map(s=>s.member_id)])];
+    cells.push(h('button',{class:[day===picked&&'sel',day===today&&'today'].filter(Boolean).join(' '),'data-day':day,
+      onclick:()=>{picked=day;render()}},h('div',{},String(n)),h('div',{class:'dots'},who.map(dot))));
+  }
+  const d=fromIso(picked);
+  return[
+    h('div',{class:'top'},h('button',{'aria-label':'Προηγούμενος μήνας',onclick:()=>move(-1)},'‹'),
+      h('strong',{},month.toLocaleDateString('el-GR',{month:'long',year:'numeric'})),
+      h('button',{'aria-label':'Επόμενος μήνας',onclick:()=>move(1)},'›')),
+    h('div',{class:'cal'},cells),
+    h('div',{class:'legend sub'},members.map(x=>h('span',{},dot(x.id),' ',x.name))),
+    h('h2',{},`${DAYS[wd(d)-1]} ${d.getDate()}/${d.getMonth()+1}`),
+    card([...items.filter(i=>i.due_date===picked&&!i.done_at).map(itemRow),
+      ...schedule.filter(s=>s.on_date===picked||s.weekday===wd(d)).map(s=>schedRow(s,true))],'Τίποτα αυτή τη μέρα.')];
+}
+function navBar(){
+  return h('nav',{},[['home','Σπίτι'],['cal','Ημερολόγιο'],['mine','Ο χώρος μου']].map(([k,t])=>h('button',{class:tab===k?'on':'',onclick:()=>{tab=k;render()}},t)));
+}
+function header(title){
+  return[h('div',{class:'top'},h('h1',{},title),h('button',{onclick:account},me.name)),
+    h('div',{class:'actions'},h('button',{class:'pri',onclick:()=>itemForm()},'+ Υποχρέωση'),h('button',{onclick:()=>schedForm()},'+ Πρόγραμμα'))];
+}
+
 function render(){
+  if(tab==='cal'){app.replaceChildren(...[header('Ημερολόγιο'),calendarView(),navBar()].flat());return}
   const mine=tab==='mine';
   const open=items.filter(i=>!i.done_at&&(!mine||i.owner_id===me.id));
   const done=items.filter(i=>i.done_at&&(!mine||i.owner_id===me.id)).sort((a,b)=>b.done_at.localeCompare(a.done_at)).slice(0,15);
   const sched=mine?schedule.filter(s=>s.member_id===me.id):schedule;
   app.replaceChildren(
-    h('div',{class:'top'},h('h1',{},mine?'Ο χώρος μου':'Σπίτι'),h('button',{onclick:account},me.name)),
-    h('div',{class:'actions'},h('button',{class:'pri',onclick:()=>itemForm()},'+ Υποχρέωση'),h('button',{onclick:()=>schedForm()},'+ Πρόγραμμα')),
+    ...header(mine?'Ο χώρος μου':'Σπίτι'),
     h('h2',{},mine?'Οι υποχρεώσεις μου':'Προθεσμίες'),card(open.map(itemRow),'Καμία εκκρεμότητα.'),
     h('h2',{},mine?'Το πρόγραμμά μου':'Η εβδομάδα όλων'),...[week(sched,!mine)].flat(),
     ...(done.length?[h('details',{},h('summary',{class:'sub'},'Ολοκληρωμένα'),card(done.map(itemRow),''))]:[]),
-    h('nav',{},...[['home','Σπίτι'],['mine','Ο χώρος μου']].map(([k,t])=>h('button',{class:tab===k?'on':'',onclick:()=>{tab=k;render()}},t))));
+    navBar());
 }
 
 async function save(query){
@@ -165,19 +209,28 @@ function form(title,fields,onSave,onDelete){
   dlg.showModal();
 }
 const people=()=>members.map(m=>[m.id,m.name]);
+function viewersField(current){
+  const all=h('input',{type:'checkbox'});all.checked=!current;
+  const boxes=members.map(m=>{const c=h('input',{type:'checkbox',value:m.id});c.checked=!!current?.includes(m.id);return[c,m.name]});
+  const list=h('div',{},boxes.map(([c,name])=>h('label',{class:'check'},c,name)));
+  list.hidden=all.checked;all.onchange=()=>list.hidden=all.checked;
+  return{el:h('div',{},h('label',{class:'check'},all,'Όλοι'),list),
+    value:()=>all.checked?null:boxes.filter(([c])=>c.checked).map(([c])=>c.value)};
+}
 
 function itemForm(it){
   const title=h('input',{required:true,value:it?.title});
   const cat=select(CATS.map(c=>[c,c]),it?.category||CATS[0]);
-  const due=h('input',{type:'date',required:true,value:it?.due_date||iso(new Date())});
+  const due=h('input',{type:'date',required:true,value:it?.due_date||(tab==='cal'&&picked)||iso(new Date())});
   const amount=h('input',{type:'number',step:'0.01',min:'0',inputmode:'decimal',value:it?.amount});
   const owner=select([['','Κανένας'],...people()],it?it.owner_id||'':me.id);
   const rep=select(Object.entries(REPEAT),it?.repeat_months||0);
   if(it&&!(it.repeat_months in REPEAT)){rep.append(h('option',{value:it.repeat_months},`Κάθε ${it.repeat_months} μήνες`));rep.value=it.repeat_months}
   const note=h('input',{value:it?.note});
-  form(it?'Υποχρέωση':'Νέα υποχρέωση',[['Τι είναι',title],['Κατηγορία',cat],['Λήγει',due],['Ποσό € (προαιρετικό)',amount],['Ποιος το αναλαμβάνει',owner],['Επανάληψη',rep],['Σημείωση',note]],
+  const view=viewersField(it?.viewers);
+  form(it?'Υποχρέωση':'Νέα υποχρέωση',[['Τι είναι',title],['Κατηγορία',cat],['Λήγει',due],['Ποσό € (προαιρετικό)',amount],['Ποιος το αναλαμβάνει',owner],['Επανάληψη',rep],['Σημείωση',note],['Ποιοι το βλέπουν',view.el]],
     ()=>{
-      const row={title:title.value.trim(),category:cat.value,due_date:due.value,amount:amount.value===''?null:Number(amount.value),owner_id:owner.value||null,repeat_months:Number(rep.value),note:note.value.trim()||null};
+      const row={title:title.value.trim(),category:cat.value,due_date:due.value,amount:amount.value===''?null:Number(amount.value),owner_id:owner.value||null,repeat_months:Number(rep.value),note:note.value.trim()||null,viewers:view.value()};
       return save(it?sb.from('items').update(row).eq('id',it.id):sb.from('items').insert(row));
     },
     it&&(()=>save(sb.from('items').delete().eq('id',it.id))));
@@ -192,15 +245,16 @@ function schedForm(s){
   const date=h('input',{type:'date',value:s?.on_date||iso(new Date())});
   const from=h('input',{type:'time',required:true,value:s?.start_time.slice(0,5)||'09:00'});
   const to=h('input',{type:'time',required:true,value:s?.end_time.slice(0,5)||'17:00'});
+  const view=viewersField(s?.viewers);
   const sync=()=>{
     for(const[el,show]of[[day,rep.value==='week'],[date,rep.value==='once']]){el.hidden=!show;if(el.previousElementSibling)el.previousElementSibling.hidden=!show}
     date.required=rep.value==='once';
   };
   rep.onchange=sync;
-  form(s?'Πρόγραμμα':'Νέο πρόγραμμα',[...(isAdmin()?[['Ποιανού',who]]:[]),['Είδος',kind],['Τίτλος',title],['Πότε',rep],['Ημέρα',day],['Ημερομηνία',date],['Από',from],['Έως',to]],
+  form(s?'Πρόγραμμα':'Νέο πρόγραμμα',[...(isAdmin()?[['Ποιανού',who]]:[]),['Είδος',kind],['Τίτλος',title],['Πότε',rep],['Ημέρα',day],['Ημερομηνία',date],['Από',from],['Έως',to],['Ποιοι το βλέπουν',view.el]],
     ()=>{
       const once=rep.value==='once';
-      const row={member_id:who.value,kind:kind.value,title:title.value.trim(),weekday:once?null:Number(day.value),on_date:once?date.value:null,start_time:from.value,end_time:to.value};
+      const row={member_id:who.value,kind:kind.value,title:title.value.trim(),weekday:once?null:Number(day.value),on_date:once?date.value:null,start_time:from.value,end_time:to.value,viewers:view.value()};
       return save(s?sb.from('schedule').update(row).eq('id',s.id):sb.from('schedule').insert(row));
     },
     s&&(()=>save(sb.from('schedule').delete().eq('id',s.id))));
