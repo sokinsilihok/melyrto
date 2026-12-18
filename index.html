@@ -40,6 +40,13 @@ dialog::backdrop{background:#0008}
 .actions+.top{margin-top:12px}
 .bar{height:6px;border-radius:3px;background:var(--acc);margin-top:4px}
 .total{font-size:30px;font-weight:700}
+.cal button{position:relative}
+.cn{position:absolute;width:11px;height:11px}
+.cn.c1{top:2px;left:2px;border-top-left-radius:11px}.cn.c2{top:2px;right:2px;border-top-right-radius:11px}
+.cn.c3{bottom:2px;left:2px;border-bottom-left-radius:11px}.cn.c4{bottom:2px;right:2px;border-bottom-right-radius:11px}
+.cn.two{width:18px;height:18px;border:0 dashed;background:none!important}
+.cn.two.c1{top:0;left:0;border-width:2px 0 0 2px;border-top-left-radius:18px}.cn.two.c2{top:0;right:0;border-width:2px 2px 0 0;border-top-right-radius:18px}
+.cn.two.c3{bottom:0;left:0;border-width:0 0 2px 2px;border-bottom-left-radius:18px}.cn.two.c4{bottom:0;right:0;border-width:0 2px 2px 0;border-bottom-right-radius:18px}
 .legend{display:flex;gap:12px;flex-wrap:wrap;margin-top:8px}
 .where{cursor:default}.where .dot{width:12px;height:12px;flex:none}.now{font-size:13px;color:var(--acc);font-weight:600}
 .days{display:flex;flex-wrap:wrap;gap:0 16px}
@@ -50,11 +57,11 @@ dialog::backdrop{background:#0008}
 <dialog id="dlg"></dialog>
 <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
 <script>
-const VERSION='V0.8.1';
+const VERSION='V0.9.0';
 const sb=supabase.createClient('https://prrvffhhnsyhaqjyxvim.supabase.co','sb_publishable_h3HmL-8o6FQHiv-RwHcbUA_Zlxqkl65');
 const app=document.getElementById('app'),dlg=document.getElementById('dlg');
 const DAYS=['Δευτέρα','Τρίτη','Τετάρτη','Πέμπτη','Παρασκευή','Σάββατο','Κυριακή'];
-const KINDS={work:'Δουλειά',wfh:'Δουλειά από το σπίτι',leave:'Άδεια / διακοπές',off:'Ρεπό',uni:'Σχολή',school:'Σχολείο',lesson:'Μάθημα',other:'Άλλο'};
+const KINDS={work:'Δουλειά',job2:'Δεύτερη δουλειά',wfh:'Δουλειά από το σπίτι',leave:'Άδεια / διακοπές',off:'Ρεπό',uni:'Σχολή',school:'Σχολείο',lesson:'Μάθημα',other:'Άλλο'};
 const ROUTINE=['work','uni','school','lesson'];   // αυτά ακυρώνονται με άδεια
 const hours=(s,carry)=>carry?'00:00–'+s.end_time.slice(0,5):s.start_time?s.start_time.slice(0,5)+'–'+s.end_time.slice(0,5):'όλη μέρα';
 const isPrivate=x=>!x.shared&&x.participants.length===1&&x.participants[0]===x.created_by;
@@ -198,11 +205,16 @@ function calendarView(){
   for(let n=1;n<wd(month);n++)cells.push(h('div'));
   for(let n=1;n<=new Date(y,m+1,0).getDate();n++){
     const day=iso(new Date(y,m,n));
-    // τελείες: ανοιχτές υποχρεώσεις και πρόγραμμα συγκεκριμένης ημέρας (όχι το εβδομαδιαίο)
-    const who=[...new Set([...items.filter(i=>!i.done_at&&i.due_date===day).flatMap(i=>i.participants.length?i.participants:['']),
-      ...onDay(day).filter(x=>x.s.on_date).flatMap(x=>x.who)])];
+    // τελείες: ανοιχτές υποχρεώσεις. Γωνίες: πρόγραμμα (όχι ρεπό ή άδεια, όχι η συνέχεια χθεσινής βάρδιας)
+    const who=[...new Set(items.filter(i=>!i.done_at&&i.due_date===day).flatMap(i=>i.participants.length?i.participants:['']))];
+    const work=onDay(day).filter(x=>!x.carry&&!['off','leave'].includes(x.s.kind));
+    const marks=members.flatMap((m,k)=>{
+      const mine=work.filter(x=>x.who.includes(m.id));
+      const mark=two=>{const e=h('span',{class:`cn c${m.corner||k+1}${two?' two':''}`});e.style[two?'borderColor':'background']=m.color;return e};
+      return[mine.some(x=>x.s.kind!=='job2')&&mark(false),mine.some(x=>x.s.kind==='job2')&&mark(true)];
+    });
     cells.push(h('button',{class:[day===picked&&'sel',day===today&&'today'].filter(Boolean).join(' '),'data-day':day,
-      onclick:()=>{picked=day;render()}},h('div',{},String(n)),h('div',{class:'dots'},who.map(dot))));
+      onclick:()=>{picked=day;render()}},marks,h('div',{},String(n)),h('div',{class:'dots'},who.map(dot))));
   }
   const d=fromIso(picked);
   return[
@@ -211,6 +223,7 @@ function calendarView(){
       h('button',{'aria-label':'Επόμενος μήνας',onclick:()=>move(1)},'›')),
     h('div',{class:'cal'},cells),
     h('div',{class:'legend sub'},members.map(x=>h('span',{},dot(x.id),' ',x.name))),
+    h('div',{class:'sub'},'Στις γωνίες το πρόγραμμα, κάτω από τον αριθμό οι υποχρεώσεις. Διακεκομμένο: δεύτερη δουλειά.'),
     h('h2',{},`${DAYS[wd(d)-1]} ${d.getDate()}/${d.getMonth()+1}`),
     card([...items.filter(i=>i.due_date===picked&&!i.done_at).map(itemRow),
       ...onDay(picked).map(x=>schedRow(x.s,true,x.who,x.carry))],'Τίποτα αυτή τη μέρα.')];
