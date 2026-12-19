@@ -8,6 +8,7 @@
 <meta name="apple-mobile-web-app-capable" content="yes">
 <meta name="apple-mobile-web-app-title" content="Σπίτι">
 <title>Σπίτι</title>
+<link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/leaflet@1.9.4/dist/leaflet.css">
 <style>
 :root{--bg:#f4f5f2;--card:#fff;--ink:#1d2320;--mut:#69736e;--line:#e2e5e0;--acc:#1f6f5c;--bad:#b3362b;--warn:#a86400}
 @media (prefers-color-scheme:dark){:root{--bg:#121513;--card:#1c211e;--ink:#e8ece9;--mut:#98a39d;--line:#2e3531;--acc:#4fb89d;--bad:#ff8074;--warn:#f0ae4e}}
@@ -22,10 +23,11 @@ h1{font-size:22px;margin:8px 0}h2{font-size:15px;color:var(--mut);margin:20px 0 
 button,input,select,textarea{font:inherit;color:inherit;border-radius:10px;border:1px solid var(--line);background:var(--card);padding:10px 12px}
 input,select,textarea{width:100%;min-width:0}
 button{cursor:pointer}button.pri{background:var(--acc);border-color:var(--acc);color:#fff}
+.btnlink{display:block;flex:1;text-align:center;background:var(--acc);color:#fff;text-decoration:none;border-radius:10px;padding:12px}
 .done{width:36px;height:36px;border-radius:50%;padding:0;flex:none;color:var(--acc)}
 label{display:block;font-size:13px;color:var(--mut);margin:10px 0 4px}
 nav{position:fixed;left:0;right:0;bottom:0;display:flex;gap:8px;padding:8px 12px calc(8px + env(safe-area-inset-bottom));background:var(--card);border-top:1px solid var(--line)}
-nav button{flex:1;font-size:14px;padding:10px 4px}nav button.on{border-color:var(--acc);color:var(--acc);font-weight:600}
+nav button{flex:1;font-size:13px;padding:10px 2px}nav button.on{border-color:var(--acc);color:var(--acc);font-weight:600}
 .actions{display:flex;gap:8px;margin-top:16px;flex-wrap:wrap}.actions button{flex:1}
 dialog{border:1px solid var(--line);border-radius:14px;background:var(--bg);color:var(--ink);width:min(94vw,480px);padding:16px}
 dialog::backdrop{background:#0008}
@@ -47,6 +49,8 @@ dialog::backdrop{background:#0008}
 .cn.two{width:18px;height:18px;border:0 dashed;background:none!important}
 .cn.two.c1{top:0;left:0;border-width:2px 0 0 2px;border-top-left-radius:18px}.cn.two.c2{top:0;right:0;border-width:2px 2px 0 0;border-top-right-radius:18px}
 .cn.two.c3{bottom:0;left:0;border-width:0 0 2px 2px;border-bottom-left-radius:18px}.cn.two.c4{bottom:0;right:0;border-width:0 2px 2px 0;border-bottom-right-radius:18px}
+.pinwrap{background:none;border:0}.pin{display:flex;align-items:center;justify-content:center;width:30px;height:30px;border-radius:50%;color:#fff;font-weight:700;border:2px solid #fff;box-shadow:0 1px 5px #0007}
+#map{height:320px;border-radius:12px;border:1px solid var(--line);margin-bottom:8px;z-index:0}
 .legend{display:flex;gap:12px;flex-wrap:wrap;margin-top:8px}
 .where{cursor:default}.where .dot{width:12px;height:12px;flex:none}.now{font-size:13px;color:var(--acc);font-weight:600}
 .days{display:flex;flex-wrap:wrap;gap:0 16px}
@@ -56,9 +60,11 @@ dialog::backdrop{background:#0008}
 <main id="app">Φόρτωση…</main>
 <dialog id="dlg"></dialog>
 <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
+<script src="https://cdn.jsdelivr.net/npm/leaflet@1.9.4/dist/leaflet.js"></script>
 <script>
-const VERSION='V0.9.0';
-const sb=supabase.createClient('https://prrvffhhnsyhaqjyxvim.supabase.co','sb_publishable_h3HmL-8o6FQHiv-RwHcbUA_Zlxqkl65');
+const VERSION='V1.0.0';
+const SB_URL='https://prrvffhhnsyhaqjyxvim.supabase.co';
+const sb=supabase.createClient(SB_URL,'sb_publishable_h3HmL-8o6FQHiv-RwHcbUA_Zlxqkl65');
 const app=document.getElementById('app'),dlg=document.getElementById('dlg');
 const DAYS=['Δευτέρα','Τρίτη','Τετάρτη','Πέμπτη','Παρασκευή','Σάββατο','Κυριακή'];
 const KINDS={work:'Δουλειά',job2:'Δεύτερη δουλειά',wfh:'Δουλειά από το σπίτι',leave:'Άδεια / διακοπές',off:'Ρεπό',uni:'Σχολή',school:'Σχολείο',lesson:'Μάθημα',other:'Άλλο'};
@@ -70,6 +76,7 @@ const REPEAT={0:'Όχι',1:'Κάθε μήνα',2:'Κάθε 2 μήνες',3:'Κά
 let me=null,members=[],items=[],schedule=[],tab='home';
 let month=null,picked=null;
 let expenses=null,exMonth=null,cash=[];
+let locs=null,locErr='',map=null,mapView0=null;
 // ίδιες κατηγορίες με τη φόρμα του Sheet
 const EXPENSE_CATS=['Σούπερ μάρκετ','Φαγητό έξω','Καύσιμα','Μετακινήσεις','Υγεία','Ρούχα','Διασκέδαση','Δώρα','Σπίτι / συντήρηση','Χαρτζηλίκι','Φροντιστήριο','Ενόργανη','Ανάληψη μετρητών','Διάφορα / ψιλικά','Υπηρεσίες','Φίλοι','Ταξίδια','Οχήματα','Ενοίκιο','Κοινόχρηστα','Ρεύμα','Νερό','Κινητή τηλεφωνία','Σταθερή τηλεφωνία','ΕΦΚΑ / ΚΕΑΟ','Φόροι (ΕΝΦΙΑ, εφορία)','Ασφάλειες','Πιστωτική κάρτα','Λοιπά'];
 
@@ -268,19 +275,89 @@ function expensesView(){
         h('div',{class:'sub'},[e.paid_on&&short(e.paid_on),e.category].filter(Boolean).join(' · '))),
       h('div',{},eur(Number(e.amount))))),'Καμία κίνηση.')];
 }
+const ago=ts=>{
+  const m=Math.max(0,Math.round((Date.now()-new Date(ts))/6e4));
+  return m<1?'τώρα':m<60?`πριν ${m} λ.`:m<1440?`πριν ${Math.floor(m/60)} ώρ.`:`πριν ${Math.floor(m/1440)} ημ.`;
+};
+async function loadLocations(){
+  const{data,error}=await sb.from('locations').select('*');
+  locErr=error?error.message:'';locs=error?[]:data;
+  if(tab==='map'&&!dlg.open)render();
+}
+function mapView(){
+  if(locs===null){loadLocations();return[h('p',{class:'sub'},'Φόρτωση…')]}
+  if(locErr)return[card([],'Δεν έχει στηθεί ακόμη η θέση. Τρέξε πρώτα το spiti_v090.sql.')];
+  const rows=members.map(m=>{
+    const l=locs.find(x=>x.member_id===m.id);
+    const live=l&&l.sharing&&l.lat!=null;
+    const old=live&&Date.now()-new Date(l.taken_at)>2*36e5;
+    const info=!l?'Δεν έχει συνδέσει κινητό':!l.sharing?'Σε παύση':!live?'Περιμένω την πρώτη θέση':
+      [ago(l.taken_at),l.batt!=null&&`🔋${l.batt}%`,l.acc!=null&&`±${l.acc} μ.`].filter(Boolean).join(' · ');
+    return h('div',{class:'row where',onclick:()=>{if(live&&map)map.setView([l.lat,l.lon],16,{animate:false})}},dot(m.id),
+      h('div',{class:'grow'},h('strong',{},m.name),h('div',{class:'sub'+(old?' warn':'')},info)),
+      m.id===me.id&&l&&h('button',{onclick:async e=>{e.stopPropagation();e.currentTarget.disabled=true;
+        const r=await sb.rpc('set_sharing',{p_on:!l.sharing});if(r.error)alert('Δεν άλλαξε: '+r.error.message);loadLocations()}},l.sharing?'Παύση':'Συνέχεια'));
+  });
+  return[h('div',{id:'map'}),card(rows,''),
+    h('div',{class:'actions'},h('button',{class:'pri',onclick:phoneSetup},'Σύνδεση του κινητού μου')),
+    h('p',{class:'sub'},'Φαίνεται μόνο η τελευταία θέση του καθενός, χωρίς ιστορικό. Η «Παύση» σβήνει τη θέση σου και σταματά την αποστολή.')];
+}
+function drawMap(){
+  const el=document.getElementById('map');if(!el)return;
+  if(!window.L){el.textContent='Ο χάρτης δεν φόρτωσε.';return}
+  map=L.map(el,{zoomControl:true,fadeAnimation:false,zoomAnimation:false}).setView([37.98,23.73],11,{animate:false});
+  L.tileLayer('https://tile.openstreetmap.org/{z}/{x}/{y}.png',{maxZoom:19,attribution:'© OpenStreetMap'}).addTo(map);
+  const pts=[];
+  for(const m of members){
+    const l=locs.find(x=>x.member_id===m.id);
+    if(!l||!l.sharing||l.lat==null)continue;
+    const pin=h('span',{class:'pin'},m.name.slice(0,1));pin.style.background=m.color;
+    L.marker([l.lat,l.lon],{icon:L.divIcon({html:pin.outerHTML,className:'pinwrap',iconSize:[30,30],iconAnchor:[15,15]}),title:m.name}).addTo(map);
+    pts.push([l.lat,l.lon]);
+  }
+  if(mapView0)map.setView(mapView0.c,mapView0.z,{animate:false});
+  else if(pts.length)map.fitBounds(pts,{padding:[40,40],maxZoom:16,animate:false});
+  map.on('moveend',()=>{mapView0={c:map.getCenter(),z:map.getZoom()}});
+}
+// Ρύθμιση του OwnTracks: νέο κλειδί, και σύνδεσμος που γεμίζει μόνος του τις ρυθμίσεις
+async function phoneSetup(){
+  const{data:tok,error}=await sb.rpc('new_location_token');
+  if(error){alert('Δεν έγινε: '+error.message);return}
+  const url=`${SB_URL}/functions/v1/loc?t=${tok}`;
+  const cfg={_type:'configuration',mode:3,url,tid:me.name.slice(0,2),auth:false,monitoring:1};
+  const link='owntracks:///config?inline='+btoa(unescape(encodeURIComponent(JSON.stringify(cfg))));
+  dlg.replaceChildren(h('div',{},h('h1',{},'Σύνδεση του κινητού'),
+    h('p',{},'Έχει δημιουργηθεί προσωπικό κλειδί για το κινητό σου. Μην το στείλεις σε κανέναν. Αν ξανακάνεις σύνδεση, το προηγούμενο κινητό σταματά.'),
+    h('ol',{},
+      h('li',{},'Εγκατέστησε το OwnTracks (δωρεάν) από το Play Store ή το App Store.'),
+      h('li',{},'Άνοιξέ το μία φορά και δώσε άδεια τοποθεσίας «Πάντα» (Always). Στο iPhone άσε ανοιχτό το «Ανανέωση στο παρασκήνιο».'),
+      h('li',{},'Γύρνα εδώ και πάτα το κουμπί από κάτω. Αν δεν γεμίσει μόνο του, βάλε τα στοιχεία με το χέρι.')),
+    h('div',{class:'actions'},h('a',{href:link,class:'btnlink'},'Άνοιγμα στο OwnTracks')),
+    h('details',{},h('summary',{class:'sub'},'Στοιχεία με το χέρι'),
+      h('p',{class:'sub'},'Mode: HTTP · Tracker ID: '+cfg.tid+' · Authentication: όχι'),h('label',{},'URL'),
+      h('input',{readonly:true,value:url,onclick:e=>e.target.select()}),
+      h('div',{class:'actions'},h('button',{onclick:()=>navigator.clipboard?.writeText(url)},'Αντιγραφή'))),
+    h('p',{class:'sub'},'Μην κλείνεις το OwnTracks σύροντάς το από τις εφαρμογές. Στο Android, στις ρυθμίσεις μπαταρίας βάλε «Χωρίς περιορισμό».'),
+    h('div',{class:'actions'},h('button',{onclick:()=>{dlg.close();loadLocations()}},'Κλείσιμο'))));
+  dlg.showModal();
+}
 function navBar(){
   const tabs=[['home','Σπίτι'],['cal','Ημερολόγιο'],['mine','Ο χώρος μου']];
+  tabs.push(['map','Χάρτης']);
   if(isAdmin())tabs.push(['money','Έξοδα']);
-  return h('nav',{},tabs.map(([k,t])=>h('button',{class:tab===k?'on':'',onclick:()=>{tab=k;if(k==='money')expenses=null;render()}},t)));
+  return h('nav',{},tabs.map(([k,t])=>h('button',{class:tab===k?'on':'',onclick:()=>{tab=k;if(k==='money')expenses=null;if(k==='map')locs=null;render()}},t)));
 }
 function header(title){
   return[h('div',{class:'top'},h('h1',{},title),h('button',{onclick:account},me.name)),
     h('div',{class:'actions'},h('button',{class:'pri',onclick:()=>itemForm()},'+ Υποχρέωση'),h('button',{onclick:()=>schedForm()},'+ Πρόγραμμα'),h('button',{onclick:cashForm},'+ Έξοδο'),h('button',{onclick:monthForm},'+ Βάρδιες μήνα'))];
 }
 
+function killMap(){if(map){map.off();map.remove();map=null}}
 function render(){
+  killMap();   // πριν αλλάξει η οθόνη, ώστε ο χάρτης να μη συνεχίσει σε στοιχείο που έφυγε
   if(tab==='money'&&isAdmin()){
     app.replaceChildren(...[h('div',{class:'top'},h('h1',{},'Έξοδα'),h('button',{onclick:account},me.name)),expensesView(),navBar()].flat());return}
+  if(tab==='map'){app.replaceChildren(...[h('div',{class:'top'},h('h1',{},'Χάρτης'),h('button',{onclick:account},me.name)),mapView(),navBar()].flat());drawMap();return}
   if(tab==='cal'){app.replaceChildren(...[header('Ημερολόγιο'),calendarView(),navBar()].flat());return}
   const mine=tab==='mine';
   const open=items.filter(i=>!i.done_at&&(!mine||i.participants.includes(me.id)));
@@ -489,7 +566,8 @@ function account(){
   dlg.querySelector('form').append(h('p',{class:'sub'},VERSION));
 }
 
-document.addEventListener('visibilitychange',()=>{if(!document.hidden&&me&&!dlg.open)load()});
+document.addEventListener('visibilitychange',()=>{if(!document.hidden&&me&&!dlg.open){if(tab==='map')locs=null;load()}});
+setInterval(()=>{if(!document.hidden&&me&&tab==='map'&&!dlg.open)loadLocations()},60000);
 start();
 </script>
 </body>
