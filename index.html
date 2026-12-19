@@ -62,7 +62,7 @@ dialog::backdrop{background:#0008}
 <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
 <script src="https://cdn.jsdelivr.net/npm/leaflet@1.9.4/dist/leaflet.js"></script>
 <script>
-const VERSION='V1.1.0';
+const VERSION='V1.2.0';
 const SB_URL='https://prrvffhhnsyhaqjyxvim.supabase.co';
 const sb=supabase.createClient(SB_URL,'sb_publishable_h3HmL-8o6FQHiv-RwHcbUA_Zlxqkl65');
 const app=document.getElementById('app'),dlg=document.getElementById('dlg');
@@ -78,6 +78,8 @@ let month=null,picked=null;
 let expenses=null,exMonth=null,cash=[];
 let locs=null,locErr='',map=null,mapView0=null;
 let hist={mid:null,day:null,pts:null,err:'',fit:false};
+let places=null,presence=[],events=[],placeDraft=null,placeErr='',draftL=null;
+const PKIND={home:['🏠','Σπίτι'],work:['💼','Δουλειά'],school:['🏫','Σχολείο'],uni:['🎓','Σχολή'],other:['📍','Άλλο']};
 // ίδιες κατηγορίες με τη φόρμα του Sheet
 const EXPENSE_CATS=['Σούπερ μάρκετ','Φαγητό έξω','Καύσιμα','Μετακινήσεις','Υγεία','Ρούχα','Διασκέδαση','Δώρα','Σπίτι / συντήρηση','Χαρτζηλίκι','Φροντιστήριο','Ενόργανη','Ανάληψη μετρητών','Διάφορα / ψιλικά','Υπηρεσίες','Φίλοι','Ταξίδια','Οχήματα','Ενοίκιο','Κοινόχρηστα','Ρεύμα','Νερό','Κινητή τηλεφωνία','Σταθερή τηλεφωνία','ΕΦΚΑ / ΚΕΑΟ','Φόροι (ΕΝΦΙΑ, εφορία)','Ασφάλειες','Πιστωτική κάρτα','Λοιπά'];
 
@@ -312,10 +314,74 @@ function histBox(){
     h('div',{class:'actions'},selM,selD),
     h('p',{class:'sub',id:'histinfo'},hist.err?'Δεν έχει στηθεί το ιστορικό. Τρέξε πρώτα το spiti_v100.sql.':hist.pts===null?'Φόρτωση…':histInfo())];
 }
+async function fetchPlaces(){
+  if(me.simple){places=[];presence=[];events=[];placeErr='';return}
+  const[a,b,c]=await Promise.all([sb.from('places').select('*').order('name'),sb.rpc('presence'),
+    sb.from('place_events').select('*').order('at',{ascending:false}).limit(30)]);
+  placeErr=a.error?a.error.message:'';
+  places=a.error?[]:a.data;presence=b.error?[]:(b.data||[]);events=c.error?[]:(c.data||[]);
+}
 async function loadLocations(){
-  const{data,error}=await sb.from('locations').select('*');
+  const[{data,error}]=await Promise.all([sb.from('locations').select('*'),fetchPlaces()]);
   locErr=error?error.message:'';locs=error?[]:data;
-  if(tab==='map'&&!dlg.open)render();
+  if(tab==='map'&&!dlg.open&&!placeDraft)render();
+}
+function drawDraft(){
+  if(!map)return;if(draftL){draftL.remove();draftL=null}
+  const d=placeDraft;if(!d||d.lat==null)return;
+  draftL=L.layerGroup([L.circle([d.lat,d.lon],{radius:d.radius||150,color:'#e0a030',weight:2,fillOpacity:.15}),
+    L.circleMarker([d.lat,d.lon],{radius:6,color:'#fff',weight:2,fillColor:'#e0a030',fillOpacity:1})]).addTo(map);
+}
+async function savePlace(){
+  const d=placeDraft;
+  if(!d.name.trim()){alert('Γράψε ένα όνομα.');return}
+  if(d.lat==null){alert('Πάτησε πρώτα στον χάρτη εκεί που είναι το μέρος.');return}
+  const row={name:d.name.trim(),kind:d.kind,radius:Math.min(2000,Math.max(100,Math.round(d.radius||150))),lat:d.lat,lon:d.lon};
+  const r=d.id?await sb.from('places').update(row).eq('id',d.id):await sb.from('places').insert(row);
+  if(r.error){alert('Δεν αποθηκεύτηκε: '+r.error.message);return}
+  placeDraft=null;await loadLocations();render();
+}
+async function delPlace(){
+  const d=placeDraft;if(!d.id||!confirm(`Να σβηστεί το μέρος «${d.name}» και τα γεγονότα του;`))return;
+  const r=await sb.from('places').delete().eq('id',d.id);
+  if(r.error){alert('Δεν σβήστηκε: '+r.error.message);return}
+  placeDraft=null;await loadLocations();render();
+}
+function draftForm(){
+  const d=placeDraft;
+  const nm=h('input',{placeholder:'Όνομα (π.χ. Σπίτι)',value:d.name,maxlength:40,oninput:e=>{d.name=e.target.value}});
+  const kd=h('select',{onchange:e=>{d.kind=e.target.value}},Object.entries(PKIND).map(([k,v])=>h('option',{value:k,selected:d.kind===k},v[0]+' '+v[1])));
+  const rd=h('input',{type:'number',min:100,max:2000,step:50,value:d.radius,oninput:e=>{d.radius=Number(e.target.value)||150;drawDraft()}});
+  const mine=locs&&locs.find(x=>x.member_id===me.id&&x.lat!=null);
+  return[h('div',{class:'card'},h('div',{class:'row'},nm),h('div',{class:'row'},kd),
+      h('div',{class:'row'},h('div',{class:'grow'},'Ακτίνα (μέτρα)',h('div',{class:'sub'},'Κάτω από 150 μ. δίνει ψεύτικα «έφυγε / έφτασε».')),h('div',{style:'width:110px'},rd)),
+      h('div',{class:'row sub',id:'drafthint'},d.lat==null?'Πάτησε στον χάρτη εκεί που είναι το μέρος.':'Πάτησε αλλού στον χάρτη για να μετακινήσεις το σημείο.')),
+    h('div',{class:'actions'},
+      mine&&h('button',{onclick:()=>{d.lat=mine.lat;d.lon=mine.lon;drawDraft();if(map)map.setView([d.lat,d.lon],17,{animate:false});const t=document.getElementById('drafthint');if(t)t.textContent='Μπήκε η θέση σου τώρα. Πάτησε αλλού στον χάρτη για να την αλλάξεις.'}},'Βάλε εδώ τη θέση μου'),
+      h('button',{class:'pri',onclick:savePlace},'Αποθήκευση'),
+      h('button',{onclick:()=>{placeDraft=null;render()}},'Άκυρο'),
+      d.id&&h('button',{class:'bad',onclick:delPlace},'Διαγραφή'))];
+}
+function placesBox(){
+  if(me.simple)return[];
+  if(placeErr)return[h('h2',{},'Μέρη'),h('p',{class:'sub'},'Δεν έχουν στηθεί ακόμη τα μέρη. Τρέξε πρώτα το spiti_v110.sql.')];
+  const out=[h('h2',{},'Μέρη')];
+  if(placeDraft)return[...out,...draftForm()];
+  out.push(card((places||[]).map(p=>h('div',{class:'row where',onclick:()=>{
+      if(isAdmin()){placeDraft={id:p.id,name:p.name,kind:p.kind,radius:p.radius,lat:p.lat,lon:p.lon,focus:true};render()}
+      else if(map)map.setView([p.lat,p.lon],16,{animate:false})}},
+    h('span',{},PKIND[p.kind]?PKIND[p.kind][0]:'📍'),h('div',{class:'grow'},h('strong',{},p.name),h('div',{class:'sub'},`${PKIND[p.kind]?PKIND[p.kind][1]:''} · ακτίνα ${p.radius} μ.`)))),'Δεν έχει οριστεί κανένα μέρος.'));
+  if(isAdmin())out.push(h('div',{class:'actions'},h('button',{onclick:()=>{placeDraft={name:'',kind:'home',radius:150,lat:null,lon:null};render()}},'+ Νέο μέρος')));
+  return out;
+}
+function eventsBox(){
+  if(me.simple||placeErr||!places||!places.length)return[];
+  const day=ts=>{const x=iso(new Date(ts));return x===iso(new Date())?'σήμερα':x===iso(new Date(Date.now()-864e5))?'χθες':short(x)};
+  return[h('h2',{},'Τελευταία γεγονότα'),
+    card(events.map(e=>{const m=members.find(x=>x.id===e.member_id),p=places.find(x=>x.id===e.place_id);
+      return h('div',{class:'row'},dot(e.member_id),h('div',{class:'grow'},h('strong',{},m?m.name:''),` ${e.kind==='enter'?'έφτασε':'έφυγε'}: ${p?p.name:''}`,h('div',{class:'sub'},`${day(e.at)} ${hm(e.at)}`)))}),
+      'Κανένα ακόμη.'),
+    h('p',{class:'sub'},'Προς το παρόν φαίνονται μόνο εδώ· ειδοποίηση στο κινητό θα έρθει στην επόμενη έκδοση.')];
 }
 function mapView(){
   if(locs===null){loadLocations();return[h('p',{class:'sub'},'Φόρτωση…')]}
@@ -323,9 +389,10 @@ function mapView(){
   const rows=members.map(m=>{
     const l=locs.find(x=>x.member_id===m.id);
     const live=l&&l.sharing&&l.lat!=null;
+    const pr=presence.find(x=>x.member_id===m.id),pn=live&&pr&&places?(places.find(x=>x.id===pr.place_id)||{}).name:'';
     const old=live&&Date.now()-new Date(l.taken_at)>2*36e5;
     const info=!l?'Δεν έχει συνδέσει κινητό':!l.sharing?'Σε παύση':!live?'Περιμένω την πρώτη θέση':
-      [ago(l.taken_at),l.batt!=null&&`🔋${l.batt}%`,l.acc!=null&&`±${l.acc} μ.`].filter(Boolean).join(' · ');
+      [pn&&`📍 ${pn}`,ago(l.taken_at),l.batt!=null&&`🔋${l.batt}%`,l.acc!=null&&`±${l.acc} μ.`].filter(Boolean).join(' · ');
     return h('div',{class:'row where',onclick:()=>{if(live&&map)map.setView([l.lat,l.lon],16,{animate:false})}},dot(m.id),
       h('div',{class:'grow'},h('strong',{},m.name),h('div',{class:'sub'+(old?' warn':'')},info)),
       m.id===me.id&&l&&h('button',{onclick:async e=>{e.stopPropagation();e.currentTarget.disabled=true;
@@ -333,6 +400,7 @@ function mapView(){
   });
   return[h('div',{id:'map'}),card(rows,''),
     h('div',{class:'actions'},h('button',{class:'pri',onclick:phoneSetup},'Σύνδεση του κινητού μου')),
+    ...placesBox(),...eventsBox(),
     ...histBox(),
     h('p',{class:'sub'},'Η διαδρομή κρατιέται 30 ημέρες και μετά σβήνεται μόνη της. Η «Παύση» σβήνει τη θέση σου και σταματά την αποστολή και την καταγραφή.')];
 }
@@ -349,6 +417,15 @@ function drawMap(){
     L.marker([l.lat,l.lon],{icon:L.divIcon({html:pin.outerHTML,className:'pinwrap',iconSize:[30,30],iconAnchor:[15,15]}),title:m.name}).addTo(map);
     pts.push([l.lat,l.lon]);
   }
+  if(places)for(const p of places){
+    if(placeDraft&&placeDraft.id===p.id)continue;
+    L.circle([p.lat,p.lon],{radius:p.radius,color:'#4a8f7c',weight:1,fillOpacity:.08}).bindTooltip((PKIND[p.kind]?PKIND[p.kind][0]+' ':'')+p.name,{permanent:true,direction:'center'}).addTo(map);
+  }
+  if(placeDraft){
+    drawDraft();
+    map.on('click',e=>{placeDraft.lat=e.latlng.lat;placeDraft.lon=e.latlng.lng;drawDraft();
+      const t=document.getElementById('drafthint');if(t)t.textContent='Πάτησε αλλού στον χάρτη για να μετακινήσεις το σημείο.'});
+  }
   let line=null;
   if(hist.pts&&hist.pts.length){
     const hm0=members.find(m=>m.id===hist.mid),col=hm0?hm0.color:'#888888',ll=hist.pts.map(p=>[p.lat,p.lon]);
@@ -359,6 +436,7 @@ function drawMap(){
   }
   if(mapView0)map.setView(mapView0.c,mapView0.z,{animate:false});
   else if(pts.length)map.fitBounds(pts,{padding:[40,40],maxZoom:16,animate:false});
+  if(placeDraft&&placeDraft.focus&&placeDraft.lat!=null){map.setView([placeDraft.lat,placeDraft.lon],16,{animate:false});placeDraft.focus=false}
   if(hist.fit&&line){map.fitBounds(line.getBounds(),{padding:[30,30],maxZoom:17,animate:false});hist.fit=false}
   map.on('moveend',()=>{mapView0={c:map.getCenter(),z:map.getZoom()}});
 }
@@ -395,7 +473,7 @@ function header(title){
     h('div',{class:'actions'},h('button',{class:'pri',onclick:()=>itemForm()},'+ Υποχρέωση'),h('button',{onclick:()=>schedForm()},'+ Πρόγραμμα'),h('button',{onclick:cashForm},'+ Έξοδο'),h('button',{onclick:monthForm},'+ Βάρδιες μήνα'))];
 }
 
-function killMap(){if(map){map.off();map.remove();map=null}}
+function killMap(){if(map){map.off();map.remove();map=null}draftL=null}
 function render(){
   killMap();   // πριν αλλάξει η οθόνη, ώστε ο χάρτης να μη συνεχίσει σε στοιχείο που έφυγε
   if(tab==='money'&&isAdmin()){
@@ -610,7 +688,7 @@ function account(){
 }
 
 document.addEventListener('visibilitychange',()=>{if(!document.hidden&&me&&!dlg.open){if(tab==='map')locs=null;load()}});
-setInterval(()=>{if(!document.hidden&&me&&tab==='map'&&!dlg.open)loadLocations()},60000);
+setInterval(()=>{if(!document.hidden&&me&&tab==='map'&&!dlg.open&&!placeDraft)loadLocations()},60000);
 start();
 </script>
 </body>
