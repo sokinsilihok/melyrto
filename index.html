@@ -49,7 +49,7 @@ dialog::backdrop{background:#0008}
 .cn.two{width:18px;height:18px;border:0 dashed;background:none!important}
 .cn.two.c1{top:0;left:0;border-width:2px 0 0 2px;border-top-left-radius:18px}.cn.two.c2{top:0;right:0;border-width:2px 2px 0 0;border-top-right-radius:18px}
 .cn.two.c3{bottom:0;left:0;border-width:0 0 2px 2px;border-bottom-left-radius:18px}.cn.two.c4{bottom:0;right:0;border-width:0 2px 2px 0;border-bottom-right-radius:18px}
-.pinwrap{background:none;border:0}.pin{display:flex;align-items:center;justify-content:center;width:30px;height:30px;border-radius:50%;color:#fff;font-weight:700;border:2px solid #fff;box-shadow:0 1px 5px #0007}
+.pinwrap{background:none;border:0}.pin.two{font-size:12px;letter-spacing:-.5px}.pin{display:flex;align-items:center;justify-content:center;width:30px;height:30px;border-radius:50%;color:#fff;font-weight:700;border:2px solid #fff;box-shadow:0 1px 5px #0007}
 #map{height:320px;border-radius:12px;border:1px solid var(--line);margin-bottom:8px;z-index:0}
 .legend{display:flex;gap:12px;flex-wrap:wrap;margin-top:8px}
 .where{cursor:default}.where .dot{width:12px;height:12px;flex:none}.now{font-size:13px;color:var(--acc);font-weight:600}
@@ -62,7 +62,7 @@ dialog::backdrop{background:#0008}
 <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
 <script src="https://cdn.jsdelivr.net/npm/leaflet@1.9.4/dist/leaflet.js"></script>
 <script>
-const VERSION='V1.0.0';
+const VERSION='V1.1.0';
 const SB_URL='https://prrvffhhnsyhaqjyxvim.supabase.co';
 const sb=supabase.createClient(SB_URL,'sb_publishable_h3HmL-8o6FQHiv-RwHcbUA_Zlxqkl65');
 const app=document.getElementById('app'),dlg=document.getElementById('dlg');
@@ -77,6 +77,7 @@ let me=null,members=[],items=[],schedule=[],tab='home';
 let month=null,picked=null;
 let expenses=null,exMonth=null,cash=[];
 let locs=null,locErr='',map=null,mapView0=null;
+let hist={mid:null,day:null,pts:null,err:'',fit:false};
 // ίδιες κατηγορίες με τη φόρμα του Sheet
 const EXPENSE_CATS=['Σούπερ μάρκετ','Φαγητό έξω','Καύσιμα','Μετακινήσεις','Υγεία','Ρούχα','Διασκέδαση','Δώρα','Σπίτι / συντήρηση','Χαρτζηλίκι','Φροντιστήριο','Ενόργανη','Ανάληψη μετρητών','Διάφορα / ψιλικά','Υπηρεσίες','Φίλοι','Ταξίδια','Οχήματα','Ενοίκιο','Κοινόχρηστα','Ρεύμα','Νερό','Κινητή τηλεφωνία','Σταθερή τηλεφωνία','ΕΦΚΑ / ΚΕΑΟ','Φόροι (ΕΝΦΙΑ, εφορία)','Ασφάλειες','Πιστωτική κάρτα','Λοιπά'];
 
@@ -279,6 +280,38 @@ const ago=ts=>{
   const m=Math.max(0,Math.round((Date.now()-new Date(ts))/6e4));
   return m<1?'τώρα':m<60?`πριν ${m} λ.`:m<1440?`πριν ${Math.floor(m/60)} ώρ.`:`πριν ${Math.floor(m/1440)} ημ.`;
 };
+const tagOf=m=>m.tag||m.name.slice(0,1);
+const hm=ts=>new Date(ts).toLocaleTimeString('el-GR',{hour:'2-digit',minute:'2-digit',hour12:false});
+const dist=(a,b)=>{const R=6371000,r=Math.PI/180,dl=(b.lat-a.lat)*r,dn=(b.lon-a.lon)*r;
+  const x=Math.sin(dl/2)**2+Math.cos(a.lat*r)*Math.cos(b.lat*r)*Math.sin(dn/2)**2;return 2*R*Math.asin(Math.sqrt(x))};
+async function loadHistory(){
+  if(!hist.mid||!hist.day)return;
+  hist.loading=true;
+  const a=fromIso(hist.day),b=new Date(a.getFullYear(),a.getMonth(),a.getDate()+1);
+  const{data,error}=await sb.from('location_history').select('lat,lon,acc,taken_at').eq('member_id',hist.mid)
+    .gte('taken_at',a.toISOString()).lt('taken_at',b.toISOString()).order('taken_at').limit(3000);
+  hist.err=error?error.message:'';hist.pts=error?[]:data;hist.fit=true;hist.loading=false;
+  if(tab==='map'&&!dlg.open)render();
+}
+function histInfo(){
+  const p=hist.pts||[];if(!p.length)return'Δεν υπάρχουν θέσεις αυτή την ημέρα.';
+  let m=0;for(let i=1;i<p.length;i++){const d=dist(p[i-1],p[i]);if(d>=20)m+=d}
+  const gaps=[];for(let i=1;i<p.length;i++)if(new Date(p[i].taken_at)-new Date(p[i-1].taken_at)>40*6e4)gaps.push(`${hm(p[i-1].taken_at)}–${hm(p[i].taken_at)}`);
+  return`${p.length} σημεία · ${hm(p[0].taken_at)}–${hm(p[p.length-1].taken_at)} · περίπου ${(m/1000).toFixed(1).replace('.',',')} χλμ`+
+    (gaps.length?` · Κενά (το κινητό δεν έστειλε): ${gaps.slice(0,4).join(', ')}${gaps.length>4?'…':''}`:'');
+}
+function histBox(){
+  const mine=members.filter(m=>!me.simple||m.id===me.id);
+  if(!hist.day)hist.day=iso(new Date());
+  if(!hist.mid)hist.mid=me.id;
+  if(hist.pts===null&&!hist.loading)loadHistory();
+  const days=[...Array(30)].map((_,i)=>{const d=new Date();d.setDate(d.getDate()-i);return iso(d)});
+  const selM=h('select',{onchange:e=>{hist.mid=e.target.value;hist.pts=null;loadHistory()}},mine.map(m=>h('option',{value:m.id,selected:hist.mid===m.id},m.name)));
+  const selD=h('select',{onchange:e=>{hist.day=e.target.value;hist.pts=null;loadHistory()}},days.map((d,i)=>h('option',{value:d,selected:hist.day===d},i===0?'Σήμερα':i===1?'Χθες':short(d))));
+  return[h('h2',{},'Διαδρομή'),
+    h('div',{class:'actions'},selM,selD),
+    h('p',{class:'sub',id:'histinfo'},hist.err?'Δεν έχει στηθεί το ιστορικό. Τρέξε πρώτα το spiti_v100.sql.':hist.pts===null?'Φόρτωση…':histInfo())];
+}
 async function loadLocations(){
   const{data,error}=await sb.from('locations').select('*');
   locErr=error?error.message:'';locs=error?[]:data;
@@ -300,7 +333,8 @@ function mapView(){
   });
   return[h('div',{id:'map'}),card(rows,''),
     h('div',{class:'actions'},h('button',{class:'pri',onclick:phoneSetup},'Σύνδεση του κινητού μου')),
-    h('p',{class:'sub'},'Φαίνεται μόνο η τελευταία θέση του καθενός, χωρίς ιστορικό. Η «Παύση» σβήνει τη θέση σου και σταματά την αποστολή.')];
+    ...histBox(),
+    h('p',{class:'sub'},'Η διαδρομή κρατιέται 30 ημέρες και μετά σβήνεται μόνη της. Η «Παύση» σβήνει τη θέση σου και σταματά την αποστολή και την καταγραφή.')];
 }
 function drawMap(){
   const el=document.getElementById('map');if(!el)return;
@@ -311,12 +345,21 @@ function drawMap(){
   for(const m of members){
     const l=locs.find(x=>x.member_id===m.id);
     if(!l||!l.sharing||l.lat==null)continue;
-    const pin=h('span',{class:'pin'},m.name.slice(0,1));pin.style.background=m.color;
+    const pin=h('span',{class:'pin'+(tagOf(m).length>1?' two':'')},tagOf(m));pin.style.background=m.color;
     L.marker([l.lat,l.lon],{icon:L.divIcon({html:pin.outerHTML,className:'pinwrap',iconSize:[30,30],iconAnchor:[15,15]}),title:m.name}).addTo(map);
     pts.push([l.lat,l.lon]);
   }
+  let line=null;
+  if(hist.pts&&hist.pts.length){
+    const hm0=members.find(m=>m.id===hist.mid),col=hm0?hm0.color:'#888888',ll=hist.pts.map(p=>[p.lat,p.lon]);
+    line=L.polyline(ll,{color:col,weight:4,opacity:.8}).addTo(map);
+    hist.pts.forEach((p,i)=>{const first=i===0,last=i===hist.pts.length-1;
+      L.circleMarker(ll[i],{radius:first||last?7:3,color:'#fff',weight:first||last?2:1,fillColor:first?'#2e9e5b':last?'#d64545':col,fillOpacity:1})
+        .bindTooltip((first?'Αρχή ':last?'Τέλος ':'')+hm(p.taken_at)).addTo(map)});
+  }
   if(mapView0)map.setView(mapView0.c,mapView0.z,{animate:false});
   else if(pts.length)map.fitBounds(pts,{padding:[40,40],maxZoom:16,animate:false});
+  if(hist.fit&&line){map.fitBounds(line.getBounds(),{padding:[30,30],maxZoom:17,animate:false});hist.fit=false}
   map.on('moveend',()=>{mapView0={c:map.getCenter(),z:map.getZoom()}});
 }
 // Ρύθμιση του OwnTracks: νέο κλειδί, και σύνδεσμος που γεμίζει μόνος του τις ρυθμίσεις
@@ -324,7 +367,7 @@ async function phoneSetup(){
   const{data:tok,error}=await sb.rpc('new_location_token');
   if(error){alert('Δεν έγινε: '+error.message);return}
   const url=`${SB_URL}/functions/v1/loc?t=${tok}`;
-  const cfg={_type:'configuration',mode:3,url,tid:me.name.slice(0,2),auth:false,monitoring:1};
+  const cfg={_type:'configuration',mode:3,url,tid:tagOf(me).slice(0,2),auth:false,monitoring:1};
   const link='owntracks:///config?inline='+btoa(unescape(encodeURIComponent(JSON.stringify(cfg))));
   dlg.replaceChildren(h('div',{},h('h1',{},'Σύνδεση του κινητού'),
     h('p',{},'Έχει δημιουργηθεί προσωπικό κλειδί για το κινητό σου. Μην το στείλεις σε κανέναν. Αν ξανακάνεις σύνδεση, το προηγούμενο κινητό σταματά.'),
