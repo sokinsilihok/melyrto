@@ -8,6 +8,9 @@
 <meta name="apple-mobile-web-app-capable" content="yes">
 <meta name="apple-mobile-web-app-title" content="Σπίτι">
 <title>Σπίτι</title>
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="apple-touch-icon" href="apple-touch-icon.png">
+<link rel="icon" type="image/svg+xml" href="icon.svg">
 <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/leaflet@1.9.4/dist/leaflet.css">
 <style>
 :root{--bg:#f4f5f2;--card:#fff;--ink:#1d2320;--mut:#69736e;--line:#e2e5e0;--acc:#1f6f5c;--bad:#b3362b;--warn:#a86400}
@@ -49,7 +52,8 @@ dialog::backdrop{background:#0008}
 .cn.two{width:18px;height:18px;border:0 dashed;background:none!important}
 .cn.two.c1{top:0;left:0;border-width:2px 0 0 2px;border-top-left-radius:18px}.cn.two.c2{top:0;right:0;border-width:2px 2px 0 0;border-top-right-radius:18px}
 .cn.two.c3{bottom:0;left:0;border-width:0 0 2px 2px;border-bottom-left-radius:18px}.cn.two.c4{bottom:0;right:0;border-width:0 2px 2px 0;border-bottom-right-radius:18px}
-.pinwrap{background:none;border:0}.pin.two{font-size:12px;letter-spacing:-.5px}.pin{display:flex;align-items:center;justify-content:center;width:30px;height:30px;border-radius:50%;color:#fff;font-weight:700;border:2px solid #fff;box-shadow:0 1px 5px #0007}
+.pinwrap{background:none;border:0}.pin.two{font-size:12px;letter-spacing:-.5px}.pin.tiny{width:26px;height:26px;font-size:12px;border-width:1px;box-shadow:none;margin:0 auto}.pin.tiny.two{font-size:10px}
+table.rules{width:100%;border-collapse:collapse;margin:8px 0}table.rules td,table.rules th{padding:7px 4px;border-bottom:1px solid var(--line);font-size:14px;text-align:left;font-weight:400}table.rules th{font-size:12px;color:var(--mut)}table.rules .rc{text-align:center;width:44px}table.rules input{width:22px;height:22px;padding:0}.pin{display:flex;align-items:center;justify-content:center;width:30px;height:30px;border-radius:50%;color:#fff;font-weight:700;border:2px solid #fff;box-shadow:0 1px 5px #0007}
 #map{height:320px;border-radius:12px;border:1px solid var(--line);margin-bottom:8px;z-index:0}
 .legend{display:flex;gap:12px;flex-wrap:wrap;margin-top:8px}
 .where{cursor:default}.where .dot{width:12px;height:12px;flex:none}.now{font-size:13px;color:var(--acc);font-weight:600}
@@ -62,9 +66,10 @@ dialog::backdrop{background:#0008}
 <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
 <script src="https://cdn.jsdelivr.net/npm/leaflet@1.9.4/dist/leaflet.js"></script>
 <script>
-const VERSION='V1.2.0';
+const VERSION='V1.3.0';
 const SB_URL='https://prrvffhhnsyhaqjyxvim.supabase.co';
-const sb=supabase.createClient(SB_URL,'sb_publishable_h3HmL-8o6FQHiv-RwHcbUA_Zlxqkl65');
+const SB_KEY='sb_publishable_h3HmL-8o6FQHiv-RwHcbUA_Zlxqkl65';
+const sb=supabase.createClient(SB_URL,SB_KEY);
 const app=document.getElementById('app'),dlg=document.getElementById('dlg');
 const DAYS=['Δευτέρα','Τρίτη','Τετάρτη','Πέμπτη','Παρασκευή','Σάββατο','Κυριακή'];
 const KINDS={work:'Δουλειά',job2:'Δεύτερη δουλειά',wfh:'Δουλειά από το σπίτι',leave:'Άδεια / διακοπές',off:'Ρεπό',uni:'Σχολή',school:'Σχολείο',lesson:'Μάθημα',other:'Άλλο'};
@@ -78,7 +83,7 @@ let month=null,picked=null;
 let expenses=null,exMonth=null,cash=[];
 let locs=null,locErr='',map=null,mapView0=null;
 let hist={mid:null,day:null,pts:null,err:'',fit:false};
-let places=null,presence=[],events=[],placeDraft=null,placeErr='',draftL=null;
+let places=null,presence=[],events=[],rules=[],placeDraft=null,placeErr='',draftL=null;
 const PKIND={home:['🏠','Σπίτι'],work:['💼','Δουλειά'],school:['🏫','Σχολείο'],uni:['🎓','Σχολή'],other:['📍','Άλλο']};
 // ίδιες κατηγορίες με τη φόρμα του Sheet
 const EXPENSE_CATS=['Σούπερ μάρκετ','Φαγητό έξω','Καύσιμα','Μετακινήσεις','Υγεία','Ρούχα','Διασκέδαση','Δώρα','Σπίτι / συντήρηση','Χαρτζηλίκι','Φροντιστήριο','Ενόργανη','Ανάληψη μετρητών','Διάφορα / ψιλικά','Υπηρεσίες','Φίλοι','Ταξίδια','Οχήματα','Ενοίκιο','Κοινόχρηστα','Ρεύμα','Νερό','Κινητή τηλεφωνία','Σταθερή τηλεφωνία','ΕΦΚΑ / ΚΕΑΟ','Φόροι (ΕΝΦΙΑ, εφορία)','Ασφάλειες','Πιστωτική κάρτα','Λοιπά'];
@@ -316,10 +321,10 @@ function histBox(){
 }
 async function fetchPlaces(){
   if(me.simple){places=[];presence=[];events=[];placeErr='';return}
-  const[a,b,c]=await Promise.all([sb.from('places').select('*').order('name'),sb.rpc('presence'),
-    sb.from('place_events').select('*').order('at',{ascending:false}).limit(30)]);
+  const[a,b,c,d]=await Promise.all([sb.from('places').select('*').order('name'),sb.rpc('presence'),
+    sb.from('place_events').select('*').order('at',{ascending:false}).limit(30),sb.from('notify_rules').select('*')]);
   placeErr=a.error?a.error.message:'';
-  places=a.error?[]:a.data;presence=b.error?[]:(b.data||[]);events=c.error?[]:(c.data||[]);
+  places=a.error?[]:a.data;presence=b.error?[]:(b.data||[]);events=c.error?[]:(c.data||[]);rules=d.error?[]:(d.data||[]);
 }
 async function loadLocations(){
   const[{data,error}]=await Promise.all([sb.from('locations').select('*'),fetchPlaces()]);
@@ -337,15 +342,102 @@ async function savePlace(){
   if(!d.name.trim()){alert('Γράψε ένα όνομα.');return}
   if(d.lat==null){alert('Πάτησε πρώτα στον χάρτη εκεί που είναι το μέρος.');return}
   const row={name:d.name.trim(),kind:d.kind,radius:Math.min(2000,Math.max(100,Math.round(d.radius||150))),lat:d.lat,lon:d.lon};
-  const r=d.id?await sb.from('places').update(row).eq('id',d.id):await sb.from('places').insert(row);
+  const r=d.id?await sb.from('places').update(row).eq('id',d.id):await sb.from('places').insert(row).select();
   if(r.error){alert('Δεν αποθηκεύτηκε: '+r.error.message);return}
+  const newId=d.id?null:(r.data&&r.data[0]&&r.data[0].id);
   placeDraft=null;await loadLocations();render();
+  const np=newId&&places&&places.find(x=>x.id===newId);
+  if(np)rulesDialog(np);
 }
 async function delPlace(){
   const d=placeDraft;if(!d.id||!confirm(`Να σβηστεί το μέρος «${d.name}» και τα γεγονότα του;`))return;
   const r=await sb.from('places').delete().eq('id',d.id);
   if(r.error){alert('Δεν σβήστηκε: '+r.error.message);return}
   placeDraft=null;await loadLocations();render();
+}
+async function rulesDialog(place){
+  const have=new Set(rules.filter(x=>x.place_id===place.id).map(x=>x.subject_id+'|'+x.recipient_id));
+  const subj=members,rec=members.filter(m=>!m.simple);
+  const boxes=new Map();
+  const cell=(s,r)=>{
+    if(s.id===r.id)return h('td',{class:'rc'},'–');
+    const c=h('input',{type:'checkbox','aria-label':`${s.name} → ${r.name}`});c.checked=have.has(s.id+'|'+r.id);boxes.set(s.id+'|'+r.id,c);
+    return h('td',{class:'rc'},c);
+  };
+  const tag=m=>{const e=h('span',{class:'pin tiny'+(tagOf(m).length>1?' two':'')},tagOf(m));e.style.background=m.color;return e};
+  const preset=fn=>{for(const[k,c]of boxes){const[si,ri]=k.split('|');c.checked=fn(members.find(x=>x.id===si),members.find(x=>x.id===ri))}};
+  const adm=m=>m.role==='admin';
+  dlg.replaceChildren(h('form',{onsubmit:async e=>{
+      e.preventDefault();
+      const rows=[...boxes].filter(([,c])=>c.checked).map(([k])=>{const[a,b]=k.split('|');return{subject:a,recipient:b}});
+      const r=await sb.rpc('set_place_rules',{p_place:place.id,p_rows:rows});
+      if(r.error){alert('Δεν αποθηκεύτηκε: '+r.error.message);return}
+      dlg.close();await loadLocations();
+    }},
+    h('h1',{},'Ειδοποιήσεις: '+place.name),
+    h('p',{class:'sub'},'Κάθε γραμμή είναι ένα άτομο που μπαίνει ή βγαίνει από το μέρος. Τσέκαρε ποιοι ειδοποιούνται (οι στήλες).'),
+    h('table',{class:'rules'},h('thead',{},h('tr',{},h('th',{},'Όταν μπαίνει/βγαίνει'),rec.map(r=>h('th',{class:'rc'},tag(r))))),
+      h('tbody',{},subj.map(s=>h('tr',{},h('td',{},dot(s.id),' ',s.name),rec.map(r=>cell(s,r)))))),
+    h('div',{class:'actions'},
+      h('button',{type:'button',onclick:()=>preset((s,r)=>s.id!==r.id)},'Όλοι σε όλους'),
+      h('button',{type:'button',onclick:()=>preset((s,r)=>!adm(s)&&!s.simple&&adm(r))},'Παιδιά → γονείς'),
+      h('button',{type:'button',onclick:()=>preset(()=>false)},'Κανένας')),
+    h('div',{class:'actions'},h('button',{class:'pri'},'Αποθήκευση'),h('button',{type:'button',onclick:()=>dlg.close()},'Άκυρο')),
+    h('p',{class:'sub'},'Η ειδοποίηση φτάνει μόνο σε όσους έχουν ενεργοποιήσει τις ειδοποιήσεις στο κινητό τους (πάνω δεξιά στο όνομά σου).')));
+  dlg.showModal();
+}
+// ειδοποιήσεις push της συσκευής
+const keyBytes=s=>{const raw=atob((s+'='.repeat((4-s.length%4)%4)).replace(/-/g,'+').replace(/_/g,'/'));return Uint8Array.from(raw,c=>c.charCodeAt(0))};
+async function pushState(){
+  if(!('serviceWorker' in navigator)||!('PushManager' in window)||!('Notification' in window))return{state:'unsupported'};
+  if(Notification.permission==='denied')return{state:'denied'};
+  const reg=await navigator.serviceWorker.getRegistration();
+  const sub=reg&&await reg.pushManager.getSubscription();
+  return{state:sub?'on':'off',sub};
+}
+async function enablePush(){
+  const c=await sb.from('app_config').select('value').eq('key','vapid_public');
+  const key=c.data&&c.data[0];
+  if(!key||!key.value)throw new Error('Δεν έχει οριστεί ακόμη το κλειδί ειδοποιήσεων (βήμα VAPID).');
+  if(await Notification.requestPermission()!=='granted')throw new Error('Δεν δόθηκε άδεια ειδοποιήσεων.');
+  const reg=await navigator.serviceWorker.ready;
+  let sub=await reg.pushManager.getSubscription();
+  try{if(!sub)sub=await reg.pushManager.subscribe({userVisibleOnly:true,applicationServerKey:keyBytes(key.value)})}
+  catch(e){throw new Error('Δεν έγινε η εγγραφή: '+e.message)}
+  const j=sub.toJSON();
+  const r=await sb.rpc('save_push_subscription',{p_endpoint:j.endpoint,p_p256dh:j.keys.p256dh,p_auth:j.keys.auth});
+  if(r.error)throw new Error('Δεν αποθηκεύτηκε: '+r.error.message);
+}
+async function disablePush(){
+  const s=await pushState();if(!s.sub)return;
+  const ep=s.sub.endpoint;await s.sub.unsubscribe();await sb.rpc('delete_push_subscription',{p_endpoint:ep});
+}
+async function testPush(){
+  const{data:{session}}=await sb.auth.getSession();
+  const r=await fetch(`${SB_URL}/functions/v1/loc`,{method:'POST',headers:{'content-type':'application/json',apikey:SB_KEY,authorization:'Bearer '+(session?session.access_token:'')},body:JSON.stringify({_type:'pushtest'})});
+  let j={};try{j=await r.json()}catch(e){}
+  if(!r.ok&&r.status===401)return'Δεν έγινε σύνδεση με τον server. Συνδέσου ξανά.';
+  if(j.error==='vapid')return'Λείπουν τα κλειδιά VAPID από τα Secrets του Supabase.';
+  if(j.error==='nosubs')return'Αυτός ο λογαριασμός δεν έχει συσκευή με ενεργές ειδοποιήσεις.';
+  if(!r.ok)return`Η δοκιμή απέτυχε (${r.status}). Έλεγξε ότι το Edge Function loc είναι ενημερωμένο.`;
+  return j.sent?`Στάλθηκε σε ${j.sent} συσκευή/ές. Πρέπει να δεις την ειδοποίηση σε λίγα δευτερόλεπτα.`:'Δεν στάλθηκε σε καμία συσκευή (ίσως έληξε η εγγραφή· απενεργοποίησε και ενεργοποίησε ξανά).';
+}
+function pushBox(){
+  const msg=h('p',{class:'sub'},'Έλεγχος…'),btns=h('div',{class:'actions'});
+  const btn=(t,fn,cls)=>h('button',{type:'button',class:cls||'',onclick:async e=>{e.currentTarget.disabled=true;let out='';try{out=(await fn())||''}catch(err){out=err.message}await refresh();if(out)msg.textContent=out}},t);
+  const refresh=async()=>{
+    const s=await pushState();btns.replaceChildren();
+    if(s.state==='unsupported'){
+      msg.textContent=/iphone|ipad/i.test(navigator.userAgent)
+        ?'Στο iPhone οι ειδοποιήσεις δουλεύουν μόνο αν προσθέσεις την εφαρμογή στην αρχική οθόνη: πάτα Κοινοποίηση → «Προσθήκη στην αρχική οθόνη», και άνοιξέ την από εκεί (iOS 16.4 ή νεότερο).'
+        :'Αυτός ο browser δεν υποστηρίζει ειδοποιήσεις.';
+    }else if(s.state==='denied')msg.textContent='Οι ειδοποιήσεις είναι μπλοκαρισμένες για αυτή τη σελίδα. Άλλαξέ το από τις ρυθμίσεις του browser ή της εφαρμογής.';
+    else if(s.state==='on'){
+      msg.textContent='Οι ειδοποιήσεις είναι ενεργές σε αυτή τη συσκευή.';
+      btns.append(btn('Δοκιμή',async()=>{msg.textContent='Στέλνω…';return await testPush()}),btn('Απενεργοποίηση',disablePush));
+    }else{msg.textContent='Οι ειδοποιήσεις δεν είναι ενεργές σε αυτή τη συσκευή.';btns.append(btn('Ενεργοποίηση ειδοποιήσεων',enablePush,'pri'))}
+  };
+  refresh();return h('div',{},msg,btns);
 }
 function draftForm(){
   const d=placeDraft;
@@ -358,6 +450,7 @@ function draftForm(){
       h('div',{class:'row sub',id:'drafthint'},d.lat==null?'Πάτησε στον χάρτη εκεί που είναι το μέρος.':'Πάτησε αλλού στον χάρτη για να μετακινήσεις το σημείο.')),
     h('div',{class:'actions'},
       mine&&h('button',{onclick:()=>{d.lat=mine.lat;d.lon=mine.lon;drawDraft();if(map)map.setView([d.lat,d.lon],17,{animate:false});const t=document.getElementById('drafthint');if(t)t.textContent='Μπήκε η θέση σου τώρα. Πάτησε αλλού στον χάρτη για να την αλλάξεις.'}},'Βάλε εδώ τη θέση μου'),
+      d.id&&h('button',{onclick:()=>{const p=places.find(x=>x.id===d.id);if(p)rulesDialog(p)}},'🔔 Ποιοι ειδοποιούνται'),
       h('button',{class:'pri',onclick:savePlace},'Αποθήκευση'),
       h('button',{onclick:()=>{placeDraft=null;render()}},'Άκυρο'),
       d.id&&h('button',{class:'bad',onclick:delPlace},'Διαγραφή'))];
@@ -370,7 +463,7 @@ function placesBox(){
   out.push(card((places||[]).map(p=>h('div',{class:'row where',onclick:()=>{
       if(isAdmin()){placeDraft={id:p.id,name:p.name,kind:p.kind,radius:p.radius,lat:p.lat,lon:p.lon,focus:true};render()}
       else if(map)map.setView([p.lat,p.lon],16,{animate:false})}},
-    h('span',{},PKIND[p.kind]?PKIND[p.kind][0]:'📍'),h('div',{class:'grow'},h('strong',{},p.name),h('div',{class:'sub'},`${PKIND[p.kind]?PKIND[p.kind][1]:''} · ακτίνα ${p.radius} μ.`)))),'Δεν έχει οριστεί κανένα μέρος.'));
+    h('span',{},PKIND[p.kind]?PKIND[p.kind][0]:'📍'),h('div',{class:'grow'},h('strong',{},p.name),h('div',{class:'sub'},`${PKIND[p.kind]?PKIND[p.kind][1]:''} · ακτίνα ${p.radius} μ. · ${rules.filter(x=>x.place_id===p.id).length?'🔔 '+rules.filter(x=>x.place_id===p.id).length+' κανόνες':'🔕 χωρίς ειδοποίηση'}`)))),'Δεν έχει οριστεί κανένα μέρος.'));
   if(isAdmin())out.push(h('div',{class:'actions'},h('button',{onclick:()=>{placeDraft={name:'',kind:'home',radius:150,lat:null,lon:null};render()}},'+ Νέο μέρος')));
   return out;
 }
@@ -677,7 +770,7 @@ function cashRow(c){
 
 function account(){
   const pass=h('input',{type:'password',minlength:8,autocomplete:'new-password'});
-  form(me.name,[['Νέος κωδικός (τουλάχιστον 8 χαρακτήρες)',pass]],async()=>{
+  form(me.name,[['Ειδοποιήσεις',pushBox()],['Νέος κωδικός (τουλάχιστον 8 χαρακτήρες)',pass]],async()=>{
     if(!pass.value)return true;
     const{error}=await sb.auth.updateUser({password:pass.value});
     alert(error?'Δεν άλλαξε: '+error.message:'Ο κωδικός άλλαξε.');
@@ -689,6 +782,7 @@ function account(){
 
 document.addEventListener('visibilitychange',()=>{if(!document.hidden&&me&&!dlg.open){if(tab==='map')locs=null;load()}});
 setInterval(()=>{if(!document.hidden&&me&&tab==='map'&&!dlg.open&&!placeDraft)loadLocations()},60000);
+try{if('serviceWorker' in navigator)navigator.serviceWorker.register('sw.js').catch(()=>{})}catch(e){}
 start();
 </script>
 </body>
