@@ -78,7 +78,7 @@ button.imok:disabled{opacity:.6}
 <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
 <script src="https://cdn.jsdelivr.net/npm/leaflet@1.9.4/dist/leaflet.js"></script>
 <script>
-const VERSION='V1.4.0';
+const VERSION='V1.5.0';
 const SB_URL='https://prrvffhhnsyhaqjyxvim.supabase.co';
 const SB_KEY='sb_publishable_h3HmL-8o6FQHiv-RwHcbUA_Zlxqkl65';
 const sb=supabase.createClient(SB_URL,SB_KEY);
@@ -576,7 +576,7 @@ function navBar(){
   tabs.push(['map','Χάρτης']);
   if(isAdmin())tabs.push(['money','Έξοδα']);
   tabs.push(['warr','Εγγύηση']);
-  return h('nav',{},tabs.map(([k,t])=>h('button',{class:tab===k?'on':'',onclick:()=>{tab=k;if(k==='money')expenses=null;if(k==='map')locs=null;if(k==='warr')warr=null;render()}},t)));
+  return h('nav',{},tabs.map(([k,t])=>h('button',{class:tab===k?'on':'',onclick:()=>{tab=k;if(k==='money'){expenses=null;veh.d=null;veh.view='list'}if(k==='map')locs=null;if(k==='warr')warr=null;render()}},t)));
 }
 function header(title){
   return[h('div',{class:'top'},h('h1',{},title),h('button',{onclick:account},me.name)),
@@ -589,7 +589,7 @@ function render(){
   if(me.simple){simpleScreen();return}
   if(tab==='warr'){app.replaceChildren(...[h('div',{class:'top'},h('h1',{},'Εγγυήσεις'),h('button',{onclick:account},me.name)),warrView(),navBar()].flat());return}
   if(tab==='money'&&isAdmin()){
-    app.replaceChildren(...[h('div',{class:'top'},h('h1',{},'Έξοδα'),h('button',{onclick:account},me.name)),expensesView(),navBar()].flat());return}
+    app.replaceChildren(...[h('div',{class:'top'},h('h1',{},'Χρήματα'),h('button',{onclick:account},me.name)),moneySeg(),moneySub==='veh'?vehView():expensesView(),navBar()].flat());return}
   if(tab==='map'){app.replaceChildren(...[h('div',{class:'top'},h('h1',{},'Χάρτης'),h('button',{onclick:account},me.name)),mapView(),navBar()].flat());drawMap();return}
   if(tab==='cal'){app.replaceChildren(...[header('Ημερολόγιο'),calendarView(),navBar()].flat());return}
   const mine=tab==='mine';
@@ -936,6 +936,304 @@ function warrForm(w){
     await afterWarr(await sb.from('warranties').delete().eq('id',w.id));
   }));
   if(ro)dlg.querySelector('button.pri').hidden=true;
+}
+
+// ---------- Οχήματα (μόνο διαχειριστές) ----------
+const VCAT={fuel:'Καύσιμο / ρεύμα',service:'Σέρβις και επισκευές',insurance:'Ασφάλεια',tax:'Τέλη κυκλοφορίας',kteo:'ΚΤΕΟ',tyres:'Ελαστικά / ανταλλακτικά',other:'Άλλο'};
+const FIXED=['insurance','tax','kteo','tyres','other'];   // έξοδα που το αρχείο LEAP δεν μετρούσε στη σύγκριση
+let moneySub='ex',veh={d:null,err:'',view:'list',sel:null,cat:''};
+const dayNum=s=>{const[y,m,d]=s.slice(0,10).split('-').map(Number);return Date.UTC(y,m-1,d)/864e5};
+const E2=n=>Number(n).toLocaleString('el-GR',{minimumFractionDigits:2,maximumFractionDigits:2})+' €';
+const E0=n=>Number(n).toLocaleString('el-GR',{maximumFractionDigits:0});
+const KM=n=>Number(n).toLocaleString('el-GR',{maximumFractionDigits:0})+' χλμ';
+const monLabel=(y,m)=>new Date(y,m-1,1).toLocaleDateString('el-GR',{month:'short',year:'2-digit'});
+async function loadVeh(){
+  const rs=await Promise.all([sb.from('vehicles').select('*').order('name'),
+    sb.from('vehicle_costs').select('*').order('on_date',{ascending:false}).range(0,1999),
+    sb.from('vehicle_odo').select('*').order('on_date'),sb.from('babel_power').select('*').order('from_date'),
+    sb.from('compare_months').select('*').order('month'),sb.from('vehicle_compare').select('*')]);
+  const e=rs.find(r=>r.error);
+  if(e){veh.err=e.error.message;veh.d={vehicles:[],costs:[],odo:[],babel:[],cm:[],cmp:null}}
+  else{veh.err='';veh.d={vehicles:rs[0].data,costs:rs[1].data,odo:rs[2].data,babel:rs[3].data,cm:rs[4].data,cmp:(rs[5].data||[])[0]||null}}
+  if(tab==='money'&&moneySub==='veh'&&!dlg.open)render();
+}
+async function vsave(p,after){
+  const r=await p;
+  if(r.error){alert('Δεν αποθηκεύτηκε: '+r.error.message);return false}
+  if(after)await after(r);
+  await loadVeh();
+  if(dlg.open)dlg.close();
+  render();return true;
+}
+// ενδείξεις χιλιομέτρων: ξεχωριστές ενδείξεις + όσα έξοδα έχουν χιλιόμετρα
+function readings(vid){
+  const a=veh.d.odo.filter(o=>o.vehicle_id===vid).map(o=>({t:dayNum(o.on_date),km:o.km}));
+  const b=veh.d.costs.filter(c=>c.vehicle_id===vid&&c.odometer!=null).map(c=>({t:dayNum(c.on_date),km:c.odometer}));
+  return[...a,...b].sort((x,y)=>x.t-y.t||x.km-y.km);
+}
+// γραμμική παρεμβολή: αν οι ενδείξεις μπαίνουν αργότερα, τα χιλιόμετρα μοιράζονται στις ημέρες ανάμεσά τους (μέσος όρος)
+function odoAt(R,t){
+  if(!R.length||t<R[0].t||t>R[R.length-1].t)return null;
+  for(let i=0;i<R.length;i++){
+    if(R[i].t===t){let k=R[i].km;while(i+1<R.length&&R[i+1].t===t)k=R[++i].km;return k}
+    if(R[i].t>t){const p=R[i-1],n=R[i];return p.km+(n.km-p.km)*(t-p.t)/(n.t-p.t)}
+  }
+  return R[R.length-1].km;
+}
+function monthKm(R,y,m){
+  const a=odoAt(R,Date.UTC(y,m-1,0)/864e5),b=odoAt(R,Date.UTC(y,m,0)/864e5);
+  return a==null||b==null?null:b-a;
+}
+function vStats(v){
+  const R=readings(v.id),cs=veh.d.costs.filter(c=>c.vehicle_id===v.id);
+  const total=cs.reduce((s,c)=>s+Number(c.amount),0),byCat={};
+  for(const c of cs)byCat[c.category]=(byCat[c.category]||0)+Number(c.amount);
+  let km=null,perKm=null;
+  if(R.length>=2){
+    const a=R[0],b=R[R.length-1];km=b.km-a.km;
+    if(km>0){const spent=cs.filter(c=>dayNum(c.on_date)>a.t&&dayNum(c.on_date)<=b.t).reduce((s,c)=>s+Number(c.amount),0);perKm=spent/km}
+  }
+  const today=dayNum(iso(new Date()));
+  const dues=cs.flatMap(c=>[c.valid_until&&{d:c.valid_until,l:`${VCAT[c.category]}${c.title?' · '+c.title:''}`},c.next_due_date&&{d:c.next_due_date,l:'Επόμενο σέρβις'}]).filter(x=>x&&dayNum(x.d)>=today)
+    .sort((x,y)=>x.d.localeCompare(y.d));
+  return{total,byCat,km,perKm,last:R.length?R[R.length-1]:null,dues,n:cs.length};
+}
+function babelPrice(d){
+  const B=veh.d.babel;if(!B.length)return null;
+  const t=d.slice(0,10);let p=B.find(x=>x.from_date<=t&&t<x.to_date);
+  if(!p)p=[...B].reverse().find(x=>x.from_date<=t)||B[0];
+  return Number(p.energy_eur)/Number(p.kwh);
+}
+function compareCalc(){
+  const c=veh.d.cmp;if(!c||!c.car_id)return null;
+  const car=veh.d.vehicles.find(v=>v.id===c.car_id);if(!car)return null;
+  const R=readings(car.id);if(R.length<2)return{car,rows:[],c};
+  const cs=veh.d.costs.filter(x=>x.vehicle_id===car.id),cm={};
+  for(const r of veh.d.cm)cm[r.month.slice(0,7)]=r;
+  const known=veh.d.cm.map(r=>[r.month.slice(0,7),Number(r.petrol_price)]);
+  const priceFor=k=>{const p=[...known].reverse().find(x=>x[0]<=k)||known[0];return p?p[1]:0};
+  const d0=new Date(R[0].t*864e5),d1=new Date(R[R.length-1].t*864e5);
+  const rows=[];let cum=0,cum2=0;
+  for(let y=d0.getUTCFullYear(),m=d0.getUTCMonth()+1;y*12+m<=d1.getUTCFullYear()*12+d1.getUTCMonth()+1;m++){
+    if(m>12){m=1;y++}
+    const km=monthKm(R,y,m);if(km==null)continue;
+    const key=`${y}-${String(m).padStart(2,'0')}`,row=cm[key];
+    const price=row?Number(row.petrol_price):priceFor(key);
+    const svc=row&&row.moto_service!=null?Number(row.moto_service):km/1000*Number(c.moto_service_per_1000km);
+    const moto=km*Number(c.moto_l100)/100*price+svc;
+    const inM=cs.filter(x=>x.on_date.slice(0,7)===key);
+    const paid=inM.filter(x=>(x.category==='fuel'&&!x.at_work)||x.category==='service').reduce((s,x)=>s+Number(x.amount),0);
+    const extra=inM.filter(x=>FIXED.includes(x.category)).reduce((s,x)=>s+Number(x.amount),0);
+    const net=moto-paid;cum+=net;cum2+=net-extra;
+    rows.push({y,m,key,km,moto,paid,extra,net,cum,cum2});
+  }
+  const base=Number(car.purchase_price||0)-Number(car.offset_amount||0);
+  const last6=rows.slice(-6),avg=last6.length?last6.reduce((s,r)=>s+r.net,0)/last6.length:0;
+  const rem=base-(rows.length?rows[rows.length-1].cum:0);
+  const free=cs.filter(x=>x.at_work&&x.qty).reduce((s,x)=>s+Number(x.qty)*(babelPrice(x.on_date)||0),0);
+  const kwh=cs.filter(x=>x.at_work&&x.qty).reduce((s,x)=>s+Number(x.qty),0);
+  return{car,c,rows,base,rem,avg,free,kwh,
+    done:rows.length?rows[rows.length-1].cum:0,done2:rows.length?rows[rows.length-1].cum2:0,
+    months:avg>0&&rem>0?Math.ceil(rem/avg):null};
+}
+function moneySeg(){
+  const b=(k,t)=>h('button',{class:moneySub===k?'pri':'',onclick:()=>{moneySub=k;veh.view='list';render()}},t);
+  return h('div',{class:'actions'},b('ex','Έξοδα σπιτιού'),b('veh','Οχήματα'));
+}
+function vehView(){
+  if(veh.d===null){loadVeh();return[h('p',{class:'sub'},'Φόρτωση…')]}
+  if(veh.err)return[card([],'Δεν έχουν στηθεί ακόμη τα οχήματα. Τρέξε πρώτα το spiti_v140.sql. ('+veh.err+')')];
+  if(veh.view==='detail'&&veh.sel)return vehDetail(veh.sel);
+  if(veh.view==='compare')return vehCompare();
+  if(veh.view==='babel')return vehBabel();
+  const owner=v=>members.find(m=>m.id===v.owner_id);
+  const rows=[...veh.d.vehicles].sort((a,b)=>Number(b.active)-Number(a.active)||a.name.localeCompare(b.name)).map(v=>{
+    const s=vStats(v),o=owner(v);
+    const info=[o?o.name:'Δικό μας',s.last&&KM(s.last.km),s.n&&'έξοδα '+E0(s.total)+' €',s.perKm!=null&&E2(s.perKm)+'/χλμ',!v.active&&'ανενεργό'].filter(Boolean).join(' · ');
+    return h('div',{class:'row',onclick:()=>{veh.sel=v.id;veh.view='detail';veh.cat='';render()}},
+      o?dot(o.id):h('span',{class:'dot'}),h('div',{class:'grow'},h('div',{},v.name),h('div',{class:'sub'},info),
+        s.dues[0]&&h('div',{class:'sub '+(dayNum(s.dues[0].d)-dayNum(iso(new Date()))<=30?'warn':'')},`${s.dues[0].l}: ${short(s.dues[0].d)}`)));
+  });
+  return[h('div',{class:'actions'},h('button',{class:'pri',onclick:()=>vehicleForm()},'+ Όχημα')),
+    card(rows,'Κανένα όχημα ακόμη.'),
+    h('h2',{},'Στατιστικά'),
+    card([h('div',{class:'row',onclick:()=>{veh.view='compare';render()}},h('div',{class:'grow'},h('div',{},'Μετάβαση μοτοσυκλέτα → Leap'),h('div',{class:'sub'},'Κέρδος και απόσβεση')),'›'),
+      h('div',{class:'row',onclick:()=>{veh.view='babel';render()}},h('div',{class:'grow'},h('div',{},'Ρεύμα Βαβέλ ανά περίοδο'),h('div',{class:'sub'},'Στατιστικό, δεν χρεώνεται σε σένα')),'›')],''),
+    h('p',{class:'sub'},'Το κόστος ανά χιλιόμετρο βγαίνει ανάμεσα στην πρώτη και την τελευταία ένδειξη. Αν οι ενδείξεις μπουν μετά από μήνες, τα χιλιόμετρα μοιράζονται στις ημέρες ανάμεσά τους.')];
+}
+function back(){return h('div',{class:'actions'},h('button',{onclick:()=>{veh.view='list';render()}},'‹ Πίσω'))}
+function vehDetail(id){
+  const v=veh.d.vehicles.find(x=>x.id===id);if(!v){veh.view='list';return vehView()}
+  const s=vStats(v),isEl=v.fuel==='electric';
+  const cs=veh.d.costs.filter(c=>c.vehicle_id===id);
+  const byCat=Object.entries(s.byCat).sort((a,b)=>b[1]-a[1]),max=Math.max(1,...byCat.map(x=>x[1]));
+  const book=cs.filter(c=>c.category==='service'||c.category==='tyres').sort((a,b)=>b.on_date.localeCompare(a.on_date));
+  const shown=cs.filter(c=>!veh.cat||c.category===veh.cat).slice(0,60);
+  const row=c=>{
+    const info=[short(c.on_date),VCAT[c.category],c.at_work&&'Βαβέλ (δωρεάν)',c.qty!=null&&`${Number(c.qty).toLocaleString('el-GR')} ${isEl?'kWh':'λτ'}`,c.odometer!=null&&KM(c.odometer),c.valid_until&&'ισχύει έως '+short(c.valid_until)].filter(Boolean).join(' · ');
+    return h('div',{class:'row',onclick:()=>costForm(v,c)},h('div',{class:'grow'},h('div',{},c.title||VCAT[c.category]),h('div',{class:'sub'},info)),h('div',{},E2(c.amount)));
+  };
+  const sel=h('select',{onchange:e=>{veh.cat=e.target.value;render()}},[h('option',{value:''},'Όλες οι κατηγορίες'),...Object.entries(VCAT).map(([k,t])=>h('option',{value:k,selected:veh.cat===k},t))]);
+  return[back(),h('div',{class:'top'},h('h1',{},v.name),h('button',{onclick:()=>vehicleForm(v)},'Αλλαγή')),
+    h('div',{class:'actions'},h('button',{class:'pri',onclick:()=>costForm(v,null,isEl||v.fuel==='petrol'?'fuel':'service')},'+ Έξοδο'),
+      h('button',{onclick:()=>costForm(v,null,'service')},'+ Σέρβις'),h('button',{onclick:()=>odoForm(v)},'+ Χλμ')),
+    card([h('div',{class:'row where'},h('div',{class:'grow'},h('div',{class:'sub'},'Συνολικά έξοδα'),h('div',{class:'total'},E2(s.total)))),
+      h('div',{class:'row where'},h('div',{class:'grow'},h('div',{class:'sub'},'Κόστος ανά χιλιόμετρο'),
+        h('div',{},s.perKm!=null?E2(s.perKm)+' / χλμ':'Χρειάζονται τουλάχιστον 2 ενδείξεις χιλιομέτρων'),
+        s.km!=null&&h('div',{class:'sub'},`${KM(s.km)} ανάμεσα στην πρώτη και την τελευταία ένδειξη`))),
+      s.last&&h('div',{class:'row where'},h('div',{class:'grow'},h('div',{class:'sub'},'Τελευταία ένδειξη'),h('div',{},`${KM(s.last.km)} · ${short(new Date(s.last.t*864e5).toISOString().slice(0,10))}`)))],''),
+    ...(s.dues.length?[h('h2',{},'Επόμενες λήξεις'),card(s.dues.slice(0,4).map(d=>h('div',{class:'row where'},h('div',{class:'grow'},d.l),h('div',{class:'sub'},short(d.d)))),'')]:[]),
+    ...(byCat.length?[h('h2',{},'Έξοδα ανά κατηγορία'),card(byCat.map(([k,t])=>h('div',{class:'row where'},h('div',{class:'grow'},h('div',{},VCAT[k]),h('div',{class:'bar',style:`width:${Math.round(100*t/max)}%`})),h('div',{},E2(t)))),'')]:[]),
+    h('h2',{},'Βιβλίο service'),card(book.slice(0,15).map(c=>h('div',{class:'row',onclick:()=>costForm(v,c)},h('div',{class:'grow'},h('div',{},c.title||VCAT[c.category]),
+      h('div',{class:'sub'},[short(c.on_date),c.odometer!=null&&KM(c.odometer),c.next_due_date&&'επόμενο '+short(c.next_due_date),c.next_due_km&&'ή στα '+KM(c.next_due_km)].filter(Boolean).join(' · '))),h('div',{},E2(c.amount)))),'Καμία εγγραφή ακόμη.'),
+    h('h2',{},'Όλες οι εγγραφές'),sel,card(shown.map(row),'Καμία εγγραφή.')];
+}
+function vehicleForm(v){
+  const name=h('input',{required:true,value:v?.name});
+  const kind=select([['car','Αυτοκίνητο'],['moto','Μοτοσυκλέτα']],v?.kind||'car');
+  const fuel=select([['petrol','Βενζίνη'],['electric','Ηλεκτρικό']],v?.fuel||'petrol');
+  const owner=select([['','Δικό μας (κοινό)'],...members.filter(m=>!m.simple).map(m=>[m.id,m.name])],v?.owner_id||'');
+  const plate=h('input',{value:v?.plate});
+  const pd=h('input',{type:'date',value:v?.purchase_date});
+  const pp=h('input',{type:'number',step:'0.01',min:'0',inputmode:'decimal',value:v?.purchase_price});
+  const off=h('input',{type:'number',step:'0.01',min:'0',inputmode:'decimal',value:v?.offset_amount||0});
+  const act=select([['1','Ενεργό'],['0','Ανενεργό']],v&&!v.active?'0':'1');
+  const note=h('input',{value:v?.note});
+  form(v?'Όχημα':'Νέο όχημα',[['Όνομα',name],['Είδος',kind],['Καύσιμο',fuel],['Ποιανού είναι',owner],['Πινακίδα',plate],['Ημερομηνία αγοράς',pd],['Τιμή αγοράς €',pp],['Μείον € (πώληση παλιού, επιδότηση)',off],['Κατάσταση',act],['Σημείωση',note]],
+    ()=>{
+      const row={name:name.value.trim(),kind:kind.value,fuel:fuel.value,owner_id:owner.value||null,plate:plate.value.trim()||null,purchase_date:pd.value||null,
+        purchase_price:pp.value===''?null:Number(pp.value),offset_amount:Number(off.value||0),active:act.value==='1',note:note.value.trim()||null};
+      return vsave((v?sb.from('vehicles').update(row).eq('id',v.id):sb.from('vehicles').insert(row)).select());
+    },v&&(async()=>{if(confirm('Θα σβηστούν και όλα τα έξοδα και οι ενδείξεις του οχήματος. Να διαγραφεί;')){await vsave(sb.from('vehicles').delete().eq('id',v.id));veh.view='list'}}));
+}
+function odoForm(v){
+  const d=h('input',{type:'date',required:true,value:iso(new Date())});
+  const km=h('input',{type:'number',min:'0',step:'1',inputmode:'numeric',required:true});
+  form('Ένδειξη χιλιομέτρων · '+v.name,[['Ημερομηνία',d],['Χιλιόμετρα στον μετρητή',km]],
+    ()=>vsave(sb.from('vehicle_odo').upsert({vehicle_id:v.id,on_date:d.value,km:Number(km.value)},{onConflict:'vehicle_id,on_date'}).select()));
+}
+async function syncReminder(c,v){
+  const due=['insurance','tax','kteo'].includes(c.category)?c.valid_until:c.next_due_date;
+  if(!due){if(c.item_id){await sb.from('items').delete().eq('id',c.item_id);await sb.from('vehicle_costs').update({item_id:null}).eq('id',c.id)}return}
+  const label={insurance:'Λήγει η ασφάλεια',tax:'Λήγουν τα τέλη',kteo:'Λήγει το ΚΤΕΟ'}[c.category]||'Επόμενο σέρβις';
+  const row={title:`${v.name}: ${label}`,category:'Όχημα',due_date:due,owner_id:me.id,repeat_months:0,participants:members.filter(m=>m.role==='admin').map(m=>m.id),shared:false,viewers:[]};
+  if(c.item_id){await sb.from('items').update({title:row.title,due_date:due}).eq('id',c.item_id);return}
+  const r=await sb.from('items').insert(row).select();
+  if(!r.error&&r.data&&r.data[0])await sb.from('vehicle_costs').update({item_id:r.data[0].id}).eq('id',c.id);
+}
+function costForm(v,c,preset){
+  const isEl=v.fuel==='electric';
+  const date=h('input',{type:'date',required:true,value:c?.on_date||iso(new Date())});
+  const cat=select(Object.entries(VCAT),c?.category||preset||'fuel');
+  const title=h('input',{value:c?.title,placeholder:'π.χ. αλλαγή λαδιών'});
+  const amount=h('input',{type:'number',step:'0.01',min:'0',inputmode:'decimal',value:c?c.amount:''});
+  const qty=h('input',{type:'number',step:'0.001',min:'0',inputmode:'decimal',value:c?.qty});
+  const work=h('input',{type:'checkbox'});work.checked=!!c?.at_work;
+  const workRow=h('label',{class:'check'},work,'Φόρτιση στη Βαβέλ (δεν πληρώνεται)');
+  const odo=h('input',{type:'number',min:'0',step:'1',inputmode:'numeric',value:c?.odometer});
+  const until=h('input',{type:'date',value:c?.valid_until});
+  const nd=h('input',{type:'date',value:c?.next_due_date});
+  const nk=h('input',{type:'number',min:'0',step:'1',inputmode:'numeric',value:c?.next_due_km});
+  const note=h('input',{value:c?.note});
+  const L={qty:h('label',{},isEl?'kWh':'Λίτρα'),until:h('label',{},'Ισχύει έως (θα μπει υπενθύμιση)'),nd:h('label',{},'Επόμενο σέρβις (ημερομηνία, με υπενθύμιση)'),nk:h('label',{},'Επόμενο σέρβις (χιλιόμετρα)')};
+  const show=()=>{
+    const k=cat.value;
+    [L.qty,qty].forEach(e=>e.hidden=k!=='fuel');workRow.hidden=!(k==='fuel'&&isEl);
+    [L.until,until].forEach(e=>e.hidden=!['insurance','tax','kteo'].includes(k));
+    [L.nd,nd,L.nk,nk].forEach(e=>e.hidden=!['service','tyres'].includes(k));
+    amount.disabled=work.checked&&k==='fuel';if(amount.disabled)amount.value='0';
+  };
+  cat.onchange=work.onchange=show;
+  const fields=[['Ημερομηνία',date],['Κατηγορία',cat],['Περιγραφή (προαιρετικό)',title],['Ποσό €',amount]];
+  form(c?'Έξοδο':'Νέο έξοδο · '+v.name,fields,async()=>{
+    const k=cat.value;
+    const row={vehicle_id:v.id,on_date:date.value,category:k,title:title.value.trim()||null,amount:work.checked&&k==='fuel'?0:Number(amount.value||0),
+      qty:k==='fuel'&&qty.value!==''?Number(qty.value):null,at_work:k==='fuel'&&isEl&&work.checked,odometer:odo.value===''?null:Number(odo.value),
+      valid_until:['insurance','tax','kteo'].includes(k)&&until.value?until.value:null,
+      next_due_date:['service','tyres'].includes(k)&&nd.value?nd.value:null,next_due_km:['service','tyres'].includes(k)&&nk.value!==''?Number(nk.value):null,note:note.value.trim()||null};
+    return vsave((c?sb.from('vehicle_costs').update(row).eq('id',c.id):sb.from('vehicle_costs').insert(row)).select(),
+      async r=>{const saved=r.data&&r.data[0];if(saved)await syncReminder({...saved,item_id:c?c.item_id:null},v)});
+  },c&&(async()=>{if(c.item_id)await sb.from('items').delete().eq('id',c.item_id);await vsave(sb.from('vehicle_costs').delete().eq('id',c.id))}));
+  // τα υπόλοιπα πεδία μπαίνουν μετά τα βασικά ώστε να κρύβονται ανάλογα με την κατηγορία
+  const f=dlg.querySelector('form'),anchor=f.querySelector('.actions');
+  for(const el of[L.qty,qty,workRow,h('label',{},'Χιλιόμετρα στον μετρητή (προαιρετικό)'),odo,L.until,until,L.nd,nd,L.nk,nk,h('label',{},'Σημείωση'),note])anchor.before(el);
+  show();
+}
+function vehCompare(){
+  const r=compareCalc();
+  if(!r)return[back(),card([],'Ορίστε πρώτα ποιο είναι το αυτοκίνητο και ποια η μοτοσυκλέτα της σύγκρισης.')];
+  const{c,car}=r,moto=veh.d.vehicles.find(v=>v.id===c.moto_id);
+  const pct=r.base>0?Math.max(0,Math.min(100,100*r.done/r.base)):0;
+  const fin=r.months?new Date(new Date().getFullYear(),new Date().getMonth()+r.months,1).toLocaleDateString('el-GR',{month:'long',year:'numeric'}):null;
+  const cmRow=m=>{const[y,mo]=m.month.split('-').map(Number);return h('div',{class:'row',onclick:()=>cmForm(m)},h('div',{class:'grow'},monLabel(y,mo)),h('div',{class:'sub'},`βενζίνη ${Number(m.petrol_price).toFixed(2).replace('.',',')} €/λτ`+(m.moto_service!=null?` · σέρβις μηχ. ${E0(m.moto_service)} €`:'')))};
+  const t=(a,b,cl)=>h('td',{class:cl||''},a,b);
+  return[back(),h('h1',{},'Μετάβαση στο '+car.name),
+    h('p',{class:'sub'},`Σύγκριση με ${moto?moto.name:'τη μοτοσυκλέτα'}, για τα ίδια χιλιόμετρα. Το κέρδος είναι αυτά που θα κόστιζε η μοτοσυκλέτα (βενζίνη + service) μείον όσα πληρώνεις για το Leap (ρεύμα εκτός Βαβέλ + service).`),
+    card([h('div',{class:'row where'},h('div',{class:'grow'},h('div',{class:'sub'},'Βάση απόσβεσης (τιμή μείον έκπτωση)'),h('div',{},E2(r.base)))),
+      h('div',{class:'row where'},h('div',{class:'grow'},h('div',{class:'sub'},'Έχει αποσβεστεί'),h('div',{class:'total'},E2(r.done)),h('div',{class:'bar',style:`width:${pct}%`}),h('div',{class:'sub'},`${pct.toFixed(1).replace('.',',')}% · απομένουν ${E2(r.rem)}`))),
+      h('div',{class:'row where'},h('div',{class:'grow'},h('div',{class:'sub'},'Εκτίμηση ολοκλήρωσης'),h('div',{},fin?`περίπου ${fin}`:'Δεν υπολογίζεται'),
+        h('div',{class:'sub'},r.avg>0?`με μέσο καθαρό κέρδος ${E2(r.avg)}/μήνα (τελευταίοι 6 μήνες)`:'Το καθαρό κέρδος των τελευταίων μηνών δεν είναι θετικό'))),
+      h('div',{class:'row where'},h('div',{class:'grow'},h('div',{class:'sub'},'Αν μετρηθούν και ασφάλεια, τέλη, ΚΤΕΟ, ελαστικά του Leap'),h('div',{},`Αποσβεσμένα ${E2(r.done2)}`),h('div',{class:'sub'},'Το αρχείο LEAP δεν τα μετρούσε. Αν δεν τα έχεις καταχωρίσει, το νούμερο είναι ίδιο με το πάνω.'))),
+      h('div',{class:'row where'},h('div',{class:'grow'},h('div',{class:'sub'},'Ρεύμα που δεν πλήρωσες στη Βαβέλ'),h('div',{},`${Number(r.kwh).toLocaleString('el-GR',{maximumFractionDigits:0})} kWh · αξία περίπου ${E2(r.free)}`),h('div',{class:'sub'},'Στατιστικό: δεν προστίθεται στο κέρδος παραπάνω.')))],''),
+    h('h2',{},'Ανά μήνα (€)'),
+    h('table',{class:'rules'},h('thead',{},h('tr',{},['Μήνας','χλμ','Leap','Μηχ.','Κέρδος','Σύνολο'].map(x=>h('th',{},x)))),
+      h('tbody',{},[...r.rows].reverse().map(x=>h('tr',{},h('td',{},monLabel(x.y,x.m)),h('td',{},E0(x.km)),h('td',{},E0(x.paid)),h('td',{},E0(x.moto)),h('td',{class:x.net<0?'bad':''},E0(x.net)),h('td',{},E0(x.cum)))))),
+    h('h2',{},'Παράμετροι σύγκρισης'),
+    card([h('div',{class:'row',onclick:()=>cmpForm()},h('div',{class:'grow'},h('div',{},'Μοτοσυκλέτα'),h('div',{class:'sub'},`${String(c.moto_l100).replace('.',',')} λτ/100 χλμ · σέρβις ${String(c.moto_service_per_1000km).replace('.',',')} €/1000 χλμ για μήνες χωρίς τιμή`)),'›')],''),
+    h('div',{class:'actions'},h('button',{onclick:()=>cmForm()},'+ Τιμή βενζίνης / μήνας')),
+    card([...veh.d.cm].reverse().slice(0,8).map(cmRow),'')];
+}
+function cmpForm(){
+  const c=veh.d.cmp||{};
+  const car=select(veh.d.vehicles.map(v=>[v.id,v.name]),c.car_id||veh.d.vehicles[0]?.id);
+  const moto=select(veh.d.vehicles.map(v=>[v.id,v.name]),c.moto_id||veh.d.vehicles[0]?.id);
+  const l100=h('input',{type:'number',step:'0.01',min:'0',inputmode:'decimal',value:c.moto_l100??4.9});
+  const sv=h('input',{type:'number',step:'0.01',min:'0',inputmode:'decimal',value:c.moto_service_per_1000km??22.65});
+  form('Παράμετροι σύγκρισης',[['Αυτοκίνητο',car],['Μοτοσυκλέτα της σύγκρισης',moto],['Κατανάλωση μοτοσυκλέτας (λτ/100 χλμ)',l100],['Σέρβις μοτοσυκλέτας (€ ανά 1000 χλμ, όταν δεν υπάρχει τιμή μήνα)',sv]],
+    ()=>vsave(sb.from('vehicle_compare').upsert({id:1,car_id:car.value,moto_id:moto.value,moto_l100:Number(l100.value),moto_service_per_1000km:Number(sv.value)},{onConflict:'id'}).select()));
+}
+function cmForm(m){
+  const d=new Date();
+  const mon=h('input',{type:'month',required:true,value:m?m.month.slice(0,7):`${d.getFullYear()}-${String(d.getMonth()+1).padStart(2,'0')}`});
+  const pr=h('input',{type:'number',step:'0.001',min:'0',inputmode:'decimal',required:true,value:m?.petrol_price});
+  const sv=h('input',{type:'number',step:'0.01',min:'0',inputmode:'decimal',value:m?.moto_service});
+  form('Τιμές μήνα για τη σύγκριση',[['Μήνας',mon],['Τιμή βενζίνης €/λίτρο',pr],['Σέρβις μοτοσυκλέτας € (άδειο = υπολογίζεται από τα χιλιόμετρα)',sv]],
+    ()=>vsave(sb.from('compare_months').upsert({month:mon.value+'-01',petrol_price:Number(pr.value),moto_service:sv.value===''?null:Number(sv.value)},{onConflict:'month'}).select()),
+    m&&(()=>vsave(sb.from('compare_months').delete().eq('month',m.month))));
+}
+function vehBabel(){
+  const B=veh.d.babel,car=veh.d.vehicles.find(v=>v.id===(veh.d.cmp||{}).car_id);
+  const pr=p=>Number(p.energy_eur)/Number(p.kwh);
+  const max=Math.max(0.01,...B.map(pr));
+  const ch=veh.d.costs.filter(c=>c.at_work&&c.qty);
+  const rows=[...B].reverse().map((p,i,arr)=>{
+    const prev=arr[i+1],ch1=prev?100*(pr(p)/pr(prev)-1):null;
+    const leap=ch.filter(c=>c.on_date>=p.from_date&&c.on_date<p.to_date).reduce((s,c)=>s+Number(c.qty),0);
+    return h('div',{class:'row',onclick:()=>babelForm(p)},h('div',{class:'grow'},
+      h('div',{},`${short(p.from_date)} – ${short(p.to_date)}`),
+      h('div',{class:'sub'},`${E0(p.kwh)} kWh · ${E2(p.energy_eur)}`+(leap?` · Leap ${E0(leap)} kWh (${(100*leap/Number(p.kwh)).toFixed(1).replace('.',',')}%)`:'')),
+      h('div',{class:'bar',style:`width:${Math.round(100*pr(p)/max)}%`})),
+      h('div',{},h('div',{},pr(p).toFixed(4).replace('.',','),h('span',{class:'sub'},' €/kWh')),ch1!=null&&h('div',{class:'sub '+(ch1>3?'bad':'')},(ch1>0?'+':'')+ch1.toFixed(1).replace('.',',')+'%')));
+  });
+  const first=B[0],last=B[B.length-1];
+  return[back(),h('h1',{},'Ρεύμα Βαβέλ'),
+    h('p',{class:'sub'},'Στατιστικό: το ρεύμα της φόρτισης δεν χρεώνεται σε σένα. Η τιμή είναι η ενέργεια ανά kWh κάθε περιόδου.'),
+    B.length>1?card([h('div',{class:'row where'},h('div',{class:'grow'},h('div',{class:'sub'},'Τιμή ενέργειας: πρώτη → τελευταία περίοδος'),
+      h('div',{class:'total'},`${pr(first).toFixed(4).replace('.',',')} → ${pr(last).toFixed(4).replace('.',',')}`),
+      h('div',{class:'sub'},`${(100*(pr(last)/pr(first)-1)).toFixed(0)}% αλλαγή · ${E0(B.reduce((s,p)=>s+Number(p.kwh),0))} kWh συνολικά`)))],''):'',
+    h('div',{class:'actions'},h('button',{class:'pri',onclick:()=>babelForm()},'+ Νέα περίοδος')),
+    card(rows,'Καμία περίοδος ακόμη.'),
+    h('p',{class:'sub'},car?`Το ποσοστό του ${car.name} βγαίνει από τις φορτίσεις «στη Βαβέλ» που έχεις καταχωρίσει.`:'')];
+}
+function babelForm(p){
+  const a=h('input',{type:'date',required:true,value:p?.from_date}),b=h('input',{type:'date',required:true,value:p?.to_date});
+  const k=h('input',{type:'number',step:'0.001',min:'0',required:true,inputmode:'decimal',value:p?.kwh});
+  const e=h('input',{type:'number',step:'0.01',min:'0',required:true,inputmode:'decimal',value:p?.energy_eur});
+  form('Περίοδος ρεύματος Βαβέλ',[['Από',a],['Έως (δεν περιλαμβάνεται)',b],['kWh (λογιστικές)',k],['Ενέργεια € (χωρίς ρυθμιζόμενες χρεώσεις και ΕΦΚ)',e]],
+    ()=>{if(b.value<=a.value){alert('Το «έως» πρέπει να είναι μετά το «από».');return false}
+      const row={from_date:a.value,to_date:b.value,kwh:Number(k.value),energy_eur:Number(e.value)};
+      return vsave((p?sb.from('babel_power').update(row).eq('id',p.id):sb.from('babel_power').insert(row)).select())},
+    p&&(()=>vsave(sb.from('babel_power').delete().eq('id',p.id))));
 }
 
 function account(){
