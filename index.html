@@ -29,8 +29,8 @@ button{cursor:pointer}button.pri{background:var(--acc);border-color:var(--acc);c
 .btnlink{display:block;flex:1;text-align:center;background:var(--acc);color:#fff;text-decoration:none;border-radius:10px;padding:12px}
 .done{width:36px;height:36px;border-radius:50%;padding:0;flex:none;color:var(--acc)}
 label{display:block;font-size:13px;color:var(--mut);margin:10px 0 4px}
-nav{position:fixed;left:0;right:0;bottom:0;display:flex;gap:8px;padding:8px 12px calc(8px + env(safe-area-inset-bottom));background:var(--card);border-top:1px solid var(--line)}
-nav button{flex:1;font-size:13px;padding:10px 2px}nav button.on{border-color:var(--acc);color:var(--acc);font-weight:600}
+nav{position:fixed;left:0;right:0;bottom:0;display:flex;gap:4px;padding:8px 6px calc(8px + env(safe-area-inset-bottom));background:var(--card);border-top:1px solid var(--line)}
+nav button{flex:1;min-width:0;font-size:12px;padding:10px 0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}nav button.on{border-color:var(--acc);color:var(--acc);font-weight:600}
 .actions{display:flex;gap:8px;margin-top:16px;flex-wrap:wrap}.actions button{flex:1}
 dialog{border:1px solid var(--line);border-radius:14px;background:var(--bg);color:var(--ink);width:min(94vw,480px);padding:16px}
 dialog::backdrop{background:#0008}
@@ -58,6 +58,18 @@ table.rules{width:100%;border-collapse:collapse;margin:8px 0}table.rules td,tabl
 .legend{display:flex;gap:12px;flex-wrap:wrap;margin-top:8px}
 .where{cursor:default}.where .dot{width:12px;height:12px;flex:none}.now{font-size:13px;color:var(--acc);font-weight:600}
 .days{display:flex;flex-wrap:wrap;gap:0 16px}
+
+.simple{text-align:center;padding-top:8px}
+.simple .hello{font-size:30px;font-weight:700;margin:18px 0 6px}
+.simple .state{font-size:20px;min-height:1.6em;margin:6px 0 14px;color:var(--mut)}
+.simple .state.ok{color:var(--acc);font-weight:600}
+button.imok{display:block;width:100%;min-height:38vh;border-radius:24px;border:0;background:var(--acc);color:#fff;font-size:36px;font-weight:800;letter-spacing:.5px;line-height:1.2;padding:24px 12px}
+button.imok:disabled{opacity:.6}
+.simple .small{margin-top:28px;font-size:15px}
+.simple .small button{font-size:15px}
+.thumb{max-width:100%;max-height:260px;border-radius:10px;border:1px solid var(--line);display:block;margin-top:8px}
+.pill{font-size:12px;border:1px solid var(--line);border-radius:999px;padding:2px 8px;white-space:nowrap;flex:none}
+.pill.warn{border-color:var(--warn)}.pill.bad{border-color:var(--bad)}
 </style>
 </head>
 <body>
@@ -66,7 +78,7 @@ table.rules{width:100%;border-collapse:collapse;margin:8px 0}table.rules td,tabl
 <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
 <script src="https://cdn.jsdelivr.net/npm/leaflet@1.9.4/dist/leaflet.js"></script>
 <script>
-const VERSION='V1.3.0';
+const VERSION='V1.4.0';
 const SB_URL='https://prrvffhhnsyhaqjyxvim.supabase.co';
 const SB_KEY='sb_publishable_h3HmL-8o6FQHiv-RwHcbUA_Zlxqkl65';
 const sb=supabase.createClient(SB_URL,SB_KEY);
@@ -79,6 +91,7 @@ const isPrivate=x=>!x.shared&&x.participants.length===1&&x.participants[0]===x.c
 const CATS=['Λογαριασμός','Όχημα','Σπίτι','Ψώνια','Άλλο'];
 const REPEAT={0:'Όχι',1:'Κάθε μήνα',2:'Κάθε 2 μήνες',3:'Κάθε 3 μήνες',6:'Κάθε 6 μήνες',12:'Κάθε χρόνο'};
 let me=null,members=[],items=[],schedule=[],tab='home';
+let ci={},warr=null,warrErr='',warrQ='',imok={busy:false,err:''};
 let month=null,picked=null;
 let expenses=null,exMonth=null,cash=[];
 let locs=null,locErr='',map=null,mapView0=null;
@@ -127,6 +140,8 @@ async function load(uid){
   members=m.data;items=i.data;schedule=s.data;cash=c.data||[];
   me=members.find(x=>x.id===uid);
   if(!me)return fail('Ο λογαριασμός δεν έχει προστεθεί στα μέλη.');
+  const cc=await sb.from('checkins').select('member_id,at').order('at',{ascending:false}).limit(30);
+  ci={};if(!cc.error)for(const x of cc.data||[])if(!ci[x.member_id]||x.at>ci[x.member_id])ci[x.member_id]=x.at;
   render();
 }
 function fail(text){
@@ -194,6 +209,7 @@ function whereView(){
   return[h('h2',{},'Σήμερα ποιος πού'),card(members.map(m=>{
     const mine=list.filter(x=>x.who.includes(m.id));
     return h('div',{class:'row where','data-id':m.id},dot(m.id),h('div',{class:'grow'},h('strong',{},m.name),
+      m.simple&&h('div',{class:'sub'},ciLine(m)),
       mine.length?mine.map(({s,carry})=>h('div',{class:isNow(s,carry)?'now':'sub'},
           [KINDS[s.kind],s.title!==KINDS[s.kind]&&s.title,s.start_time&&hours(s,carry),carry&&'από χθες',isNow(s,carry)&&'τώρα'].filter(Boolean).join(' · ')))
         :h('div',{class:'sub'},'Τίποτα δηλωμένο')));
@@ -556,10 +572,11 @@ async function phoneSetup(){
   dlg.showModal();
 }
 function navBar(){
-  const tabs=[['home','Σπίτι'],['cal','Ημερολόγιο'],['mine','Ο χώρος μου']];
+  const tabs=[['home','Σπίτι'],['cal','Ημερολ.'],['mine','Δικά μου']];
   tabs.push(['map','Χάρτης']);
   if(isAdmin())tabs.push(['money','Έξοδα']);
-  return h('nav',{},tabs.map(([k,t])=>h('button',{class:tab===k?'on':'',onclick:()=>{tab=k;if(k==='money')expenses=null;if(k==='map')locs=null;render()}},t)));
+  tabs.push(['warr','Εγγύηση']);
+  return h('nav',{},tabs.map(([k,t])=>h('button',{class:tab===k?'on':'',onclick:()=>{tab=k;if(k==='money')expenses=null;if(k==='map')locs=null;if(k==='warr')warr=null;render()}},t)));
 }
 function header(title){
   return[h('div',{class:'top'},h('h1',{},title),h('button',{onclick:account},me.name)),
@@ -569,6 +586,8 @@ function header(title){
 function killMap(){if(map){map.off();map.remove();map=null}draftL=null}
 function render(){
   killMap();   // πριν αλλάξει η οθόνη, ώστε ο χάρτης να μη συνεχίσει σε στοιχείο που έφυγε
+  if(me.simple){simpleScreen();return}
+  if(tab==='warr'){app.replaceChildren(...[h('div',{class:'top'},h('h1',{},'Εγγυήσεις'),h('button',{onclick:account},me.name)),warrView(),navBar()].flat());return}
   if(tab==='money'&&isAdmin()){
     app.replaceChildren(...[h('div',{class:'top'},h('h1',{},'Έξοδα'),h('button',{onclick:account},me.name)),expensesView(),navBar()].flat());return}
   if(tab==='map'){app.replaceChildren(...[h('div',{class:'top'},h('h1',{},'Χάρτης'),h('button',{onclick:account},me.name)),mapView(),navBar()].flat());drawMap();return}
@@ -768,9 +787,160 @@ function cashRow(c){
     }},'✕'));
 }
 
+
+// ---------- Οθόνη της Ελένης («Είμαι εντάξει») ----------
+function ciLine(m){
+  const at=ci[m.id];
+  if(!at)return'Δεν έχει πατήσει ακόμη «Είμαι εντάξει»';
+  const d=new Date(at);
+  return iso(d)===iso(new Date())?`«Είμαι εντάξει» ✓ ${hm(at)}`:`Τελευταίο «Είμαι εντάξει»: ${short(iso(d))} ${hm(at)}`;
+}
+async function doCheckin(){
+  const{data:{session}}=await sb.auth.getSession();
+  try{
+    const r=await fetch(`${SB_URL}/functions/v1/loc`,{method:'POST',headers:{'content-type':'application/json',apikey:SB_KEY,authorization:'Bearer '+(session?session.access_token:'')},body:JSON.stringify({_type:'checkin'})});
+    if(r.ok){const j=await r.json();return{at:j.at||new Date().toISOString()}}
+    if(r.status===401)return{error:'Βγήκες από την εφαρμογή. Πάτα το όνομά σου και συνδέσου ξανά.'};
+  }catch(e){}
+  // αν δεν απάντησε ο server των ειδοποιήσεων, καταγράφεται τουλάχιστον μόνο του (χωρίς ειδοποίηση)
+  const r2=await sb.rpc('check_in');
+  if(r2.error)return{error:'Δεν πήγε. Δοκίμασε ξανά σε λίγο.'};
+  return{at:(r2.data&&r2.data.at)||new Date().toISOString()};
+}
+function simpleScreen(){
+  const hr=new Date().getHours();
+  const st=h('div',{class:'state'});
+  const last=ci[me.id],today=last&&iso(new Date(last))===iso(new Date());
+  const paint=()=>{
+    st.className='state'+(imok.err?'':today?' ok':'');
+    st.textContent=imok.err||(today?`Σήμερα ενημέρωσες στις ${hm(last)} ✓`:'Πάτησε το πράσινο κουμπί για να μάθουν ότι είσαι καλά.');
+    if(imok.err)st.style.color='var(--bad)';
+  };
+  const btn=h('button',{class:'imok',id:'imok',disabled:imok.busy,onclick:async e=>{
+    imok.busy=true;imok.err='';btn.disabled=true;btn.textContent='Στέλνω…';
+    const r=await doCheckin();imok.busy=false;
+    if(r.error){imok.err=r.error;btn.disabled=false;btn.textContent='ΕΙΜΑΙ ΕΝΤΑΞΕΙ';paint();return}
+    ci[me.id]=r.at;render();
+  }},'ΕΙΜΑΙ ΕΝΤΑΞΕΙ');
+  paint();
+  const loc=h('div',{class:'sub',id:'locstate'});
+  sb.from('locations').select('*').then(({data,error})=>{
+    if(error)return;
+    const l=(data||[]).find(x=>x.member_id===me.id);
+    loc.textContent=!l?'Το κινητό δεν στέλνει ακόμη θέση.':!l.sharing?'Η θέση είναι σε παύση.':`📍 Η θέση σου στέλνεται (${ago(l.taken_at)}).`;
+  });
+  const wrap=h('div',{class:'simple'},
+    h('div',{class:'hello'},`${hr<12?'Καλημέρα':'Καλησπέρα'}, ${me.name}`),
+    st,btn,
+    h('div',{class:'small'},loc,h('div',{class:'actions'},h('button',{onclick:account},me.name+' · Ρυθμίσεις'))));
+  app.replaceChildren(wrap);
+}
+
+// ---------- Αποδείξεις / εγγυήσεις ----------
+async function loadWarr(){
+  const{data,error}=await sb.from('warranties').select('*').order('warranty_until',{ascending:true});
+  warrErr=error?error.message:'';warr=error?[]:data;
+  if(tab==='warr'&&!dlg.open)render();
+}
+async function afterWarr(r){
+  if(r.error){alert('Δεν αποθηκεύτηκε. '+r.error.message);return false}
+  await loadWarr();render();return true;
+}
+const addMonths=(isoDay,n)=>{
+  const d=fromIso(isoDay),day=d.getDate();d.setDate(1);d.setMonth(d.getMonth()+n);
+  const last=new Date(d.getFullYear(),d.getMonth()+1,0).getDate();d.setDate(Math.min(day,last));return iso(d);
+};
+const daysLeft=w=>Math.round((fromIso(w.warranty_until)-fromIso(iso(new Date())))/864e5);
+const canEditW=w=>w.created_by===me.id||(w.shared&&isAdmin());
+function warrRow(w){
+  const dl=w.warranty_until?daysLeft(w):null;
+  const pill=dl===null?null:dl<0?h('span',{class:'pill bad'},'έληξε'):h('span',{class:'pill '+(dl<=30?'warn':'')},dl===0?'λήγει σήμερα':`${dl} ημ.`);
+  const info=[w.store,w.bought_on&&'αγορά '+short(w.bought_on),w.amount!=null&&Number(w.amount).toFixed(2).replace('.',',')+' €',w.warranty_until&&'έως '+short(w.warranty_until),w.photo_path&&'📎',!w.shared&&'🔒'].filter(Boolean).join(' · ');
+  return h('div',{class:'row',onclick:()=>warrForm(w)},h('div',{class:'grow'},h('div',{},w.title),h('div',{class:'sub'},info)),pill);
+}
+function warrView(){
+  if(warr===null){loadWarr();return[h('p',{class:'sub'},'Φόρτωση…')]}
+  if(warrErr)return[card([],'Δεν έχει στηθεί ακόμη. Τρέξε πρώτα το spiti_v130.sql.')];
+  const box=h('div',{id:'warrlist'});
+  const fill=()=>{
+    const q=warrQ.trim().toLowerCase(),t=iso(new Date());
+    const list=warr.filter(w=>!q||[w.title,w.store,w.note].some(x=>(x||'').toLowerCase().includes(q)));
+    const key=w=>w.warranty_until||'9999-12-31';
+    const valid=list.filter(w=>!w.warranty_until||w.warranty_until>=t).sort((a,b)=>key(a).localeCompare(key(b)));
+    const old=list.filter(w=>w.warranty_until&&w.warranty_until<t).sort((a,b)=>key(b).localeCompare(key(a)));
+    box.replaceChildren(h('h2',{},'Ισχύουν'),card(valid.map(warrRow),q?'Δεν βρέθηκε τίποτα.':'Καμία ακόμη. Πάτα «+ Απόδειξη / εγγύηση».'),
+      ...(old.length?[h('details',{},h('summary',{class:'sub'},`Έχουν λήξει (${old.length})`),card(old.map(warrRow),''))]:[]));
+  };
+  fill();
+  return[h('div',{class:'actions'},h('button',{class:'pri',onclick:()=>warrForm()},'+ Απόδειξη / εγγύηση')),
+    h('input',{type:'search',placeholder:'Αναζήτηση (προϊόν, κατάστημα)',value:warrQ,oninput:e=>{warrQ=e.target.value;fill()}}),
+    box,h('p',{class:'sub'},'Θα ειδοποιηθείς 30 και 3 ημέρες πριν λήξει μια εγγύηση.')];
+}
+// μικραίνει τη φωτογραφία στον browser (max 1600 px, JPEG) ώστε να χωράει στο δωρεάν όριο
+async function shrinkPhoto(file){
+  let bmp;
+  try{bmp=await createImageBitmap(file,{imageOrientation:'from-image'})}
+  catch(e){
+    bmp=await new Promise((ok,no)=>{const u=URL.createObjectURL(file),im=new Image();im.onload=()=>ok(im);im.onerror=()=>no(new Error('Δεν διαβάστηκε η φωτογραφία.'));im.src=u});
+  }
+  const w0=bmp.width||bmp.naturalWidth,h0=bmp.height||bmp.naturalHeight,k=Math.min(1,1600/Math.max(w0,h0));
+  const cv=document.createElement('canvas');cv.width=Math.round(w0*k);cv.height=Math.round(h0*k);
+  cv.getContext('2d').drawImage(bmp,0,0,cv.width,cv.height);
+  for(const q of[.75,.6,.45]){
+    const blob=await new Promise(ok=>cv.toBlob(ok,'image/jpeg',q));
+    if(blob&&blob.size<=1900000)return blob;
+  }
+  throw new Error('Η φωτογραφία είναι πολύ μεγάλη.');
+}
+const newId=()=>(crypto.randomUUID?crypto.randomUUID():Date.now().toString(36)+Math.random().toString(36).slice(2));
+function warrForm(w){
+  const ro=w&&!canEditW(w);
+  const title=h('input',{required:true,value:w?.title,disabled:ro});
+  const store=h('input',{value:w?.store,disabled:ro});
+  const bought=h('input',{type:'date',value:w?w.bought_on:iso(new Date()),disabled:ro});
+  const amount=h('input',{type:'number',step:'0.01',min:'0',inputmode:'decimal',value:w?.amount,disabled:ro});
+  const until=h('input',{type:'date',value:w?.warranty_until,disabled:ro});
+  const months=select([['','Διάλεξε διάρκεια…'],[6,'6 μήνες'],[12,'1 χρόνος'],[24,'2 χρόνια'],[36,'3 χρόνια'],[60,'5 χρόνια']],'');
+  const sync=()=>{if(months.value&&bought.value)until.value=addMonths(bought.value,Number(months.value))};
+  months.onchange=sync;bought.onchange=sync;months.disabled=ro;
+  const note=h('input',{value:w?.note,disabled:ro});
+  const shared=select([['1','Κοινόχρηστο: το βλέπουν όλοι'],['0','Ιδιωτικό: μόνο εγώ']],w&&!w.shared?'0':'1');shared.disabled=ro;
+  const file=h('input',{type:'file',accept:'image/*'});
+  const photo=h('div',{});
+  if(w&&w.photo_path)sb.storage.from('receipts').createSignedUrl(w.photo_path,3600).then(({data})=>{
+    if(data&&data.signedUrl)photo.replaceChildren(h('a',{href:data.signedUrl,target:'_blank',rel:'noopener'},h('img',{class:'thumb',src:data.signedUrl,alt:'Φωτογραφία απόδειξης'})))});
+  const fields=[['Τι είναι',title],['Κατάστημα',store],['Ημερομηνία αγοράς',bought],['Ποσό € (προαιρετικό)',amount],
+    ...(ro?[]:[['Διάρκεια εγγύησης',months]]),['Λήξη εγγύησης',until],['Σημείωση',note],['Ποιοι το βλέπουν',shared],
+    ...(ro?[]:[[w&&w.photo_path?'Αλλαγή φωτογραφίας':'Φωτογραφία απόδειξης',file]]),['',photo]];
+  form(ro?'Απόδειξη / εγγύηση':w?'Απόδειξη / εγγύηση':'Νέα απόδειξη / εγγύηση',fields,async()=>{
+    if(ro)return true;
+    if(until.value&&bought.value&&until.value<bought.value){alert('Η λήξη δεν μπορεί να είναι πριν την αγορά.');return false}
+    const row={title:title.value.trim(),store:store.value.trim()||null,bought_on:bought.value||null,amount:amount.value===''?null:Number(amount.value),
+      warranty_until:until.value||null,note:note.value.trim()||null,shared:shared.value==='1'};
+    let path=null;
+    if(file.files[0]){
+      try{
+        const blob=await shrinkPhoto(file.files[0]);path=`${me.id}/${newId()}.jpg`;
+        const up=await sb.storage.from('receipts').upload(path,blob,{contentType:'image/jpeg'});
+        if(up.error){alert('Η φωτογραφία δεν ανέβηκε: '+up.error.message);return false}
+        row.photo_path=path;
+      }catch(e){alert(e.message||'Η φωτογραφία δεν ανέβηκε.');return false}
+    }
+    const r=await (w?sb.from('warranties').update(row).eq('id',w.id).select():sb.from('warranties').insert(row).select());
+    if(!r.error&&(!r.data||!r.data.length)){r.error={message:'Δεν έχεις δικαίωμα αλλαγής.'}}
+    if(r.error&&path)await sb.storage.from('receipts').remove([path]);   // δεν μένει ορφανή φωτογραφία
+    if(!r.error&&path&&w&&w.photo_path)await sb.storage.from('receipts').remove([w.photo_path]);
+    return afterWarr(r);
+  },!ro&&w&&(async()=>{
+    if(w.photo_path)await sb.storage.from('receipts').remove([w.photo_path]);
+    await afterWarr(await sb.from('warranties').delete().eq('id',w.id));
+  }));
+  if(ro)dlg.querySelector('button.pri').hidden=true;
+}
+
 function account(){
   const pass=h('input',{type:'password',minlength:8,autocomplete:'new-password'});
-  form(me.name,[['Ειδοποιήσεις',pushBox()],['Νέος κωδικός (τουλάχιστον 8 χαρακτήρες)',pass]],async()=>{
+  form(me.name,[...(me.simple?[]:[['Ειδοποιήσεις',pushBox()]]),['Νέος κωδικός (τουλάχιστον 8 χαρακτήρες)',pass]],async()=>{
     if(!pass.value)return true;
     const{error}=await sb.auth.updateUser({password:pass.value});
     alert(error?'Δεν άλλαξε: '+error.message:'Ο κωδικός άλλαξε.');
