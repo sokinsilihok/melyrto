@@ -1,0 +1,47 @@
+<!doctype html>
+<html lang="el">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<title>SOS · Σπίτι</title>
+<meta name="theme-color" content="#a30f12">
+<link rel="manifest" href="sos.webmanifest">
+<link rel="icon" type="image/png" href="sos-192.png">
+<link rel="apple-touch-icon" href="sos-192.png">
+<style>
+:root{--bg:#fff;--ink:#1d2320;--mut:#69736e}
+@media (prefers-color-scheme:dark){:root{--bg:#121513;--ink:#e8ece9;--mut:#98a39d}}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.4 system-ui,-apple-system,Roboto,sans-serif}
+main{max-width:520px;margin:0 auto;padding:16px 14px calc(20px + env(safe-area-inset-bottom))}
+h1{font-size:20px;margin:6px 0 14px;text-align:center}
+.msg{font-size:18px;text-align:center;margin:30px 0}
+a.go{display:block;text-align:center;background:#1f6f5c;color:#fff;text-decoration:none;border-radius:14px;padding:16px;font-weight:700;font-size:18px}
+.back{display:block;text-align:center;margin-top:18px;color:var(--mut)}
+</style>
+</head>
+<body>
+<main id="app"><div class="msg">Φόρτωση…</div></main>
+<script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
+<script src="sos.js"></script>
+<script>
+// Ξεχωριστό εικονίδιο «SOS»: ανοίγει κατευθείαν στα κουμπιά βοήθειας. Χρησιμοποιεί την ίδια σύνδεση με την εφαρμογή «Σπίτι».
+const SB_URL='https://prrvffhhnsyhaqjyxvim.supabase.co';
+const SB_KEY='sb_publishable_h3HmL-8o6FQHiv-RwHcbUA_Zlxqkl65';
+const sb=supabase.createClient(SB_URL,SB_KEY);
+const app=document.getElementById('app');
+(async()=>{
+  let session=null;
+  try{session=(await sb.auth.getSession()).data.session}catch(e){}
+  const h=(t,a,...k)=>{const e=document.createElement(t);for(const[x,v]of Object.entries(a||{}))e.setAttribute(x,v);e.append(...k);return e};
+  if(!session){
+    app.replaceChildren(h('h1',{},'SOS'),h('div',{class:'msg'},'Δεν έχεις συνδεθεί στο «Σπίτι» σε αυτό το πρόγραμμα περιήγησης. Άνοιξε πρώτα την εφαρμογή και συνδέσου, και μετά γύρνα εδώ.'),h('a',{class:'go',href:'./'},'Άνοιγμα του «Σπίτι»'));
+    return;
+  }
+  const ctx={sb,SB_URL,SB_KEY};
+  app.replaceChildren(h('h1',{},'Ειδοποίηση για την οικογένεια'),SosKit.buttons(ctx),h('a',{class:'back',href:'./'},'‹ Πίσω στο «Σπίτι»'));
+})();
+try{if('serviceWorker' in navigator)navigator.serviceWorker.register('sw.js').catch(()=>{})}catch(e){}
+</script>
+</body>
+</html>

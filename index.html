@@ -63,8 +63,9 @@ table.rules{width:100%;border-collapse:collapse;margin:8px 0}table.rules td,tabl
 .simple .hello{font-size:30px;font-weight:700;margin:18px 0 6px}
 .simple .state{font-size:20px;min-height:1.6em;margin:6px 0 14px;color:var(--mut)}
 .simple .state.ok{color:var(--acc);font-weight:600}
-button.imok{display:block;width:100%;min-height:38vh;border-radius:24px;border:0;background:var(--acc);color:#fff;font-size:36px;font-weight:800;letter-spacing:.5px;line-height:1.2;padding:24px 12px}
-button.imok:disabled{opacity:.6}
+.sosbn{margin:0 0 10px}.sosrow{display:flex;gap:10px;align-items:center;background:#c0191c;color:#fff;border-radius:12px;padding:10px 12px;margin-bottom:6px}.sosrow a{color:#fff;text-decoration:underline}.sosrow .sub{color:#ffe3e3}.sosrow button{background:#fff;color:#a30f12;border:0;font-weight:800;flex:none}
+.sosrow.ok{background:#17614d}.sosrow.ok .sub{color:#d6f2e8}.sosrow.mine{background:#555}
+.tr{display:flex;gap:8px;align-items:center}
 .simple .small{margin-top:28px;font-size:15px}
 .simple .small button{font-size:15px}
 .thumb{max-width:100%;max-height:260px;border-radius:10px;border:1px solid var(--line);display:block;margin-top:8px}
@@ -77,8 +78,9 @@ button.imok:disabled{opacity:.6}
 <dialog id="dlg"></dialog>
 <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
 <script src="https://cdn.jsdelivr.net/npm/leaflet@1.9.4/dist/leaflet.js"></script>
+<script src="sos.js"></script>
 <script>
-const VERSION='V1.5.0';
+const VERSION='V1.6.0';
 const SB_URL='https://prrvffhhnsyhaqjyxvim.supabase.co';
 const SB_KEY='sb_publishable_h3HmL-8o6FQHiv-RwHcbUA_Zlxqkl65';
 const sb=supabase.createClient(SB_URL,SB_KEY);
@@ -91,7 +93,7 @@ const isPrivate=x=>!x.shared&&x.participants.length===1&&x.participants[0]===x.c
 const CATS=['Λογαριασμός','Όχημα','Σπίτι','Ψώνια','Άλλο'];
 const REPEAT={0:'Όχι',1:'Κάθε μήνα',2:'Κάθε 2 μήνες',3:'Κάθε 3 μήνες',6:'Κάθε 6 μήνες',12:'Κάθε χρόνο'};
 let me=null,members=[],items=[],schedule=[],tab='home';
-let ci={},warr=null,warrErr='',warrQ='',imok={busy:false,err:''};
+let sos=[],sosSig='',warr=null,warrErr='',warrQ='';
 let month=null,picked=null;
 let expenses=null,exMonth=null,cash=[];
 let locs=null,locErr='',map=null,mapView0=null;
@@ -140,8 +142,7 @@ async function load(uid){
   members=m.data;items=i.data;schedule=s.data;cash=c.data||[];
   me=members.find(x=>x.id===uid);
   if(!me)return fail('Ο λογαριασμός δεν έχει προστεθεί στα μέλη.');
-  const cc=await sb.from('checkins').select('member_id,at').order('at',{ascending:false}).limit(30);
-  ci={};if(!cc.error)for(const x of cc.data||[])if(!ci[x.member_id]||x.at>ci[x.member_id])ci[x.member_id]=x.at;
+  await loadSos(true);
   render();
 }
 function fail(text){
@@ -209,7 +210,6 @@ function whereView(){
   return[h('h2',{},'Σήμερα ποιος πού'),card(members.map(m=>{
     const mine=list.filter(x=>x.who.includes(m.id));
     return h('div',{class:'row where','data-id':m.id},dot(m.id),h('div',{class:'grow'},h('strong',{},m.name),
-      m.simple&&h('div',{class:'sub'},ciLine(m)),
       mine.length?mine.map(({s,carry})=>h('div',{class:isNow(s,carry)?'now':'sub'},
           [KINDS[s.kind],s.title!==KINDS[s.kind]&&s.title,s.start_time&&hours(s,carry),carry&&'από χθες',isNow(s,carry)&&'τώρα'].filter(Boolean).join(' · ')))
         :h('div',{class:'sub'},'Τίποτα δηλωμένο')));
@@ -584,7 +584,8 @@ function header(title){
 }
 
 function killMap(){if(map){map.off();map.remove();map=null}draftL=null}
-function render(){
+function render(){render0();decorate()}
+function render0(){
   killMap();   // πριν αλλάξει η οθόνη, ώστε ο χάρτης να μη συνεχίσει σε στοιχείο που έφυγε
   if(me.simple){simpleScreen();return}
   if(tab==='warr'){app.replaceChildren(...[h('div',{class:'top'},h('h1',{},'Εγγυήσεις'),h('button',{onclick:account},me.name)),warrView(),navBar()].flat());return}
@@ -788,52 +789,66 @@ function cashRow(c){
 }
 
 
-// ---------- Οθόνη της Ελένης («Είμαι εντάξει») ----------
-function ciLine(m){
-  const at=ci[m.id];
-  if(!at)return'Δεν έχει πατήσει ακόμη «Είμαι εντάξει»';
-  const d=new Date(at);
-  return iso(d)===iso(new Date())?`«Είμαι εντάξει» ✓ ${hm(at)}`:`Τελευταίο «Είμαι εντάξει»: ${short(iso(d))} ${hm(at)}`;
+// ---------- SOS (κουμπί πανικού) ----------
+// Το αίτημα στέλνεται από το sos.js (αντίστροφη μέτρηση 5 δευτ.). Εδώ: οθόνη της Ελένης, το κουμπί στην κεφαλίδα και η λωρίδα «Την παίρνω».
+const sosCtx={sb,SB_URL,SB_KEY,onClose(){if(me&&!me.simple)loadSos()}};
+async function loadSos(quiet){
+  const since=new Date(Date.now()-864e5).toISOString();
+  const{data,error}=await sb.from('sos_alerts').select('*').gte('at',since).order('at',{ascending:false}).limit(30);
+  if(error)return;
+  const sig=JSON.stringify((data||[]).map(a=>[a.id,a.ack_by]));
+  const changed=sig!==sosSig;sos=data||[];sosSig=sig;
+  if(!quiet&&changed&&me&&!me.simple&&!dlg.open&&!placeDraft)render();
 }
-async function doCheckin(){
-  const{data:{session}}=await sb.auth.getSession();
-  try{
-    const r=await fetch(`${SB_URL}/functions/v1/loc`,{method:'POST',headers:{'content-type':'application/json',apikey:SB_KEY,authorization:'Bearer '+(session?session.access_token:'')},body:JSON.stringify({_type:'checkin'})});
-    if(r.ok){const j=await r.json();return{at:j.at||new Date().toISOString()}}
-    if(r.status===401)return{error:'Βγήκες από την εφαρμογή. Πάτα το όνομά σου και συνδέσου ξανά.'};
-  }catch(e){}
-  // αν δεν απάντησε ο server των ειδοποιήσεων, καταγράφεται τουλάχιστον μόνο του (χωρίς ειδοποίηση)
-  const r2=await sb.rpc('check_in');
-  if(r2.error)return{error:'Δεν πήγε. Δοκίμασε ξανά σε λίγο.'};
-  return{at:(r2.data&&r2.data.at)||new Date().toISOString()};
+async function sosAck(id,btn){
+  if(typeof SosKit==='undefined')return;
+  if(btn){btn.disabled=true;btn.textContent='…'}
+  let ok=false;
+  try{const r=await SosKit.post(sosCtx,{_type:'sosack',id});ok=r.status===200&&r.json&&r.json.ok}catch(e){}
+  if(!ok){const r2=await sb.rpc('sos_ack',{p_id:id});ok=!r2.error;if(r2.error)alert('Δεν πήγε: '+r2.error.message)}
+  await loadSos(true);render();
+}
+function sosBanner(){
+  const now=Date.now(),rows=[];
+  for(const a of sos){
+    const age=now-new Date(a.at).getTime(),who=nameOf(a.member_id)||'Κάποιος',mineA=a.member_id===me.id;
+    const call=a.kind==='call';
+    const when=`${hm(a.at)} · ${ago(a.at)}`;
+    const map=a.lat!=null?h('a',{href:`https://www.google.com/maps?q=${a.lat},${a.lon}`,target:'_blank',rel:'noopener'},`📍 ${a.pos_src==='phone'?'Θέση κινητού':'Τελευταία γνωστή θέση'}${a.acc?' (±'+a.acc+' μ.)':''}`):h('span',{},'χωρίς θέση');
+    if(!a.ack_by&&age<3*36e5){
+      if(mineA)rows.push(h('div',{class:'sosrow mine'},h('div',{class:'grow'},h('strong',{},'Το αίτημά σου στάλθηκε'),h('div',{class:'sub'},when+' · δεν έχει ανταποκριθεί κανείς ακόμη'))));
+      else rows.push(h('div',{class:'sosrow','data-sos':a.id},h('div',{class:'grow'},h('strong',{},`${call?'📞':'🆘'} ${who}: ${call?'πάρτε τηλέφωνο':'ΧΡΕΙΑΖΕΤΑΙ ΒΟΗΘΕΙΑ'}`),h('div',{class:'sub'},when),h('div',{class:'sub'},map)),
+        h('button',{class:'sosack',onclick:e=>sosAck(a.id,e.target)},'Την παίρνω')));
+    }else if(a.ack_by&&age<36e5){
+      rows.push(h('div',{class:'sosrow ok'},h('div',{class:'grow'},h('strong',{},`${who}: ${call?'ζήτησε τηλέφωνο':'ζήτησε βοήθεια'} · το πήρε ${a.ack_name||'κάποιος'} ✓`),h('div',{class:'sub'},when))));
+    }
+  }
+  const prio=e=>e.classList.contains('ok')?2:e.classList.contains('mine')?1:0;   // πρώτα όσα περιμένουν «Την παίρνω»
+  rows.sort((x,y)=>prio(x)-prio(y));
+  return rows.length?h('div',{class:'sosbn',id:'sosbn'},rows):null;
+}
+// Κουμπί SOS στην κεφαλίδα κάθε οθόνης και λωρίδα ειδοποιήσεων στην κορυφή (μόνο για πλήρη μέλη)
+function decorate(){
+  if(!me||me.simple||typeof SosKit==='undefined')return;
+  const top=app.querySelector('.top');
+  if(top&&top.querySelector('h1')&&top.lastElementChild&&top.lastElementChild.tagName==='BUTTON'){
+    const last=top.lastElementChild,g=h('div',{class:'tr'});
+    top.append(g);g.append(SosKit.pill(sosCtx),last);
+  }
+  const b=sosBanner();if(b)app.prepend(b);
 }
 function simpleScreen(){
   const hr=new Date().getHours();
-  const st=h('div',{class:'state'});
-  const last=ci[me.id],today=last&&iso(new Date(last))===iso(new Date());
-  const paint=()=>{
-    st.className='state'+(imok.err?'':today?' ok':'');
-    st.textContent=imok.err||(today?`Σήμερα ενημέρωσες στις ${hm(last)} ✓`:'Πάτησε το πράσινο κουμπί για να μάθουν ότι είσαι καλά.');
-    if(imok.err)st.style.color='var(--bad)';
-  };
-  const btn=h('button',{class:'imok',id:'imok',disabled:imok.busy,onclick:async e=>{
-    imok.busy=true;imok.err='';btn.disabled=true;btn.textContent='Στέλνω…';
-    const r=await doCheckin();imok.busy=false;
-    if(r.error){imok.err=r.error;btn.disabled=false;btn.textContent='ΕΙΜΑΙ ΕΝΤΑΞΕΙ';paint();return}
-    ci[me.id]=r.at;render();
-  }},'ΕΙΜΑΙ ΕΝΤΑΞΕΙ');
-  paint();
   const loc=h('div',{class:'sub',id:'locstate'});
   sb.from('locations').select('*').then(({data,error})=>{
     if(error)return;
     const l=(data||[]).find(x=>x.member_id===me.id);
     loc.textContent=!l?'Το κινητό δεν στέλνει ακόμη θέση.':!l.sharing?'Η θέση είναι σε παύση.':`📍 Η θέση σου στέλνεται (${ago(l.taken_at)}).`;
   });
-  const wrap=h('div',{class:'simple'},
+  app.replaceChildren(h('div',{class:'simple'},
     h('div',{class:'hello'},`${hr<12?'Καλημέρα':'Καλησπέρα'}, ${me.name}`),
-    st,btn,
-    h('div',{class:'small'},loc,h('div',{class:'actions'},h('button',{onclick:account},me.name+' · Ρυθμίσεις'))));
-  app.replaceChildren(wrap);
+    typeof SosKit==='undefined'?h('p',{class:'msg'},'Λείπει το αρχείο sos.js από τον ιστότοπο. Πες το στον Νίκο.'):SosKit.buttons(sosCtx),
+    h('div',{class:'small'},loc,h('div',{class:'actions'},h('button',{onclick:account},me.name+' · Ρυθμίσεις')))));
 }
 
 // ---------- Αποδείξεις / εγγυήσεις ----------
@@ -1250,6 +1265,8 @@ function account(){
 
 document.addEventListener('visibilitychange',()=>{if(!document.hidden&&me&&!dlg.open){if(tab==='map')locs=null;load()}});
 setInterval(()=>{if(!document.hidden&&me&&tab==='map'&&!dlg.open&&!placeDraft)loadLocations()},60000);
+setInterval(()=>{if(!document.hidden&&me&&!me.simple)loadSos()},15000);
+try{if('serviceWorker' in navigator)navigator.serviceWorker.addEventListener('message',e=>{if(e.data&&e.data.type==='push'&&me&&!me.simple)loadSos()})}catch(e){}
 try{if('serviceWorker' in navigator)navigator.serviceWorker.register('sw.js').catch(()=>{})}catch(e){}
 start();
 </script>
